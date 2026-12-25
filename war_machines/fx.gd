@@ -1,4 +1,5 @@
 extends Node3D
+const Hull := preload("res://hull.gd")
 ## Снаряды, взрывы, обломки.
 
 const Parts := preload("res://parts.gd")
@@ -155,6 +156,7 @@ func clear() -> void:
 		if is_instance_valid(b[0]):
 			b[0].queue_free()
 	bits.clear()
+	fires.clear()
 
 func shoot(id: String, g: Dictionary, at: Vector3, vel: Vector3, from) -> void:
 	var mi := MeshInstance3D.new()
@@ -230,6 +232,8 @@ func _impact(s: Dictionary, hit: Dictionary) -> bool:
 	if body.has_method("take_hit"):
 		var pw: float = g.pen * (s.vel.length() / g.v if g.v > 100.0 and not g.get("heat", false) else 1.0)
 		body.take_hit(hit.position, s.vel, g, pw, hit.normal)
+	if body.has_meta("crate") and g.dmg > 1.5:
+		smash(body, s.vel.normalized() * 6.0)
 	if body.has_meta("target"):
 		var cs: float = absf(s.vel.normalized().dot(hit.normal))
 		var tg = body.get_meta("target")
@@ -244,6 +248,9 @@ func _impact(s: Dictionary, hit: Dictionary) -> bool:
 		var armor: float = tg.armor / maxf(cs, 0.1) # наклон увеличивает приведённую толщину
 		if pen >= armor:
 			world.damage(body, g.dmg)
+			var tm = body.get_node_or_null("tower/mesh") if hit.shape == 1 else body.get_node_or_null("mesh")
+			if tm: hole(tm, tm.to_local(hit.position), (hit.normal * tm.global_basis).normalized(), g.cal, true)
+			sparks(hit.position, hit.normal, g.cal)
 			if s.id != "mg":
 				message.emit("Пробитие! Броня %d мм" % int(armor))
 		elif s.id != "mg":
@@ -290,8 +297,17 @@ func explode(at: Vector3, r: float, dmg: float, skip = null) -> void:
 		var f := clampf(1.3 - d.length() / (r * 1.5), 0.0, 1.0)
 		if b is RigidBody3D:
 			b.apply_central_impulse((d.normalized() + Vector3.UP * 0.6) * f * minf(r * 900.0, b.mass * 12.0))
+		if b.has_meta("crate") and f > 0.35:
+			smash(b, d.normalized() * 8.0 * f)
+			continue
 		if b.has_meta("target") and b != skip and dmg * f > b.get_meta("target").armor * 0.35:
 			world.damage(b, dmg * f)
+
+## Ящик разлетается на доски.
+func smash(b: Node3D, vel: Vector3) -> void:
+	if b.is_queued_for_deletion(): return
+	break_mesh(b.get_child(0), 0.05, 60.0, vel, 7)
+	b.queue_free()
 
 func _light(at: Vector3, e: float, rng: float, life: float) -> void:
 	var l := OmniLight3D.new()
@@ -329,27 +345,205 @@ func smoke(at: Vector3, r: float) -> void:
 	for i in 4:
 		puff(at, Vector3(randf_range(-1, 1), 1.5, randf_range(-1, 1)), r, r, randf_range(1.2, 2.6), Color(0.12, 0.115, 0.11, 0.55), 0.6)
 
-func debris(p: Dictionary, vel: Vector3) -> void:
+## Кусок машины из одной или нескольких деталей: летит, вращается, дымит.
+func chunk(ps: Array, car: Node3D, vel: Vector3, w: Vector3) -> void:
+	var rb := RigidBody3D.new()
+	rb.collision_layer = 8
+	rb.collision_mask = 9
+	rb.angular_damp = 0.4
+	var pm := PhysicsMaterial.new()
+	pm.friction = 0.7
+	pm.bounce = 0.12
+	rb.physics_material_override = pm
+	var ce := Vector3.ZERO
+	var m := 0.0
+	var hot := false
+	for p in ps:
+		ce += p.pos * p.mass
+		m += p.mass
+		hot = hot or p.id in ["diesel", "motor", "prop", "jet", "rotor"] or p.get("mod", "") in ["fuel", "ammo"]
+	ce /= maxf(m, 0.1)
+	rb.mass = maxf(m, 1.0)
+	add_child(rb)
+	rb.global_transform = Transform3D(car.global_basis.orthonormalized(), car.to_global(ce))
+	for p in ps:
+		p.node.reparent(rb)
+		var cs := CollisionShape3D.new()
+		cs.shape = p.shape.shape
+		cs.transform = Transform3D(p.basis if p.has("basis") else Basis.IDENTITY, p.pos - ce)
+		rb.add_child(cs)
+	var arm: Vector3 = rb.global_position - car.to_global(car.com if "com" in car else Vector3.ZERO)
+	rb.linear_velocity = vel + w.cross(arm) + arm.normalized() * randf_range(0.5, 2.0) + Vector3.UP * randf_range(0, 1.5)
+	rb.angular_velocity = w + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 3.5 / sqrt(ps.size())
+	bits.append([rb, 45.0, 0.0, 45.0])
+	if hot and randf() < 0.7: burn(rb, randf_range(6, 16), 0.5)
+	sound("pop", rb.global_position, 4.0 + minf(ps.size(), 6), clampf(0.55 - ps.size() * 0.04, 0.25, 0.55))
+	sparks(rb.global_position, Vector3.UP, 40.0)
+	_trim()
+
+## Мелких тел не больше восьмидесяти, иначе телефон не потянет.
+func _trim() -> void:
+	var n := 0
+	for i in range(bits.size() - 1, -1, -1):
+		if is_instance_valid(bits[i][0]) and bits[i][0] is RigidBody3D:
+			n += 1
+			if n > 80: bits[i][1] = minf(bits[i][1], 0.05)
+
+var fires: Array = []
+func burn(n: Node3D, t: float, r := 0.6) -> void:
+	fires.append([n, t, r, 0.0])
+
+## Деталь разлетается на рваные листы настоящей толщины.
+func shards(p: Dictionary, vel: Vector3) -> void:
+	var m = p.node.get_node_or_null("m")
+	if m == null: m = p.node.get_node_or_null("h/m")
+	if m == null: m = p.node.get_node_or_null("yaw/m")
+	if m != null and m.mesh != null:
+		break_mesh(m, clampf(Parts.armor_mm(p.id, p.g) / 1000.0, 0.012, 0.14), p.mass, vel, 6)
+	explode_soft(p.node.global_position, 1.2)
+	p.node.queue_free()
+
+func break_mesh(m: MeshInstance3D, thick: float, mass: float, vel: Vector3, n: int) -> void:
+	var x := m.global_transform
+	var ps := Hull.shatter(m.mesh, n, thick)
+	if ps.size() > 12: ps = ps.slice(0, 12)
+	for q in ps:
+		var ce := Vector3.ZERO
+		for v in q.front: ce += v / q.front.size()
+		var fr := PackedVector3Array()
+		var sd := PackedVector3Array()
+		for v in q.front: fr.append(x.basis * (v - ce))
+		for v in q.side: sd.append(x.basis * (v - ce))
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Hull.flat_arrays(fr))
+		var mt = m.get_active_material(q.mat)
+		am.surface_set_material(0, mt)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Hull.flat_arrays(sd))
+		am.surface_set_material(1, Parts.mat("scorch"))
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 8
+		rb.collision_mask = 1
+		rb.mass = maxf(mass / ps.size(), 0.5)
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		rb.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		var bb := am.get_aabb()
+		bs.size = bb.size.max(Vector3.ONE * 0.06)
+		cs.shape = bs
+		cs.position = bb.get_center()
+		rb.add_child(cs)
+		add_child(rb)
+		rb.global_position = x * ce
+		var o: Vector3 = (x.basis * (ce - m.mesh.get_aabb().get_center())).normalized()
+		rb.linear_velocity = vel * 0.8 + o * randf_range(3, 11) + Vector3.UP * randf_range(1, 6)
+		rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
+		bits.append([rb, randf_range(14, 24), 0.0, 24.0])
+	_trim()
+
+func explode_soft(at: Vector3, r: float) -> void:
+	for i in 5:
+		puff(at, Vector3(randf_range(-2, 2), randf_range(0.5, 2.5), randf_range(-2, 2)), r * 0.4, r, randf_range(0.6, 1.4), Color(0.2, 0.18, 0.16, 0.5), 0.2)
+	sparks(at, Vector3.UP, 90.0)
+
+func sparks(at: Vector3, n: Vector3, k: float) -> void:
+	for i in clampi(int(k / 9.0), 3, 14):
+		var d := (n + Vector3(randf_range(-1, 1), randf_range(-0.6, 1), randf_range(-1, 1)) * 0.9).normalized()
+		puff(at, d * randf_range(4, 14), 0.07, -0.04, randf_range(0.15, 0.5), Color(4.0, 2.2, 0.7, 1.0), -9.8)
+
+## Сорванная лента остаётся лежать на земле.
+func belt(t: Node3D, vel: Vector3) -> void:
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 8
 	rb.collision_mask = 1
-	rb.mass = maxf(p.mass, 1.0)
-	var cs := CollisionShape3D.new()
-	cs.shape = Parts.shape(p.id, p.g)
-	rb.add_child(cs)
+	rb.mass = 900.0
 	add_child(rb)
-	var tr: Transform3D = p.node.global_transform.orthonormalized()
-	rb.global_transform = tr
-	p.node.reparent(rb)
-	cs.position = Parts.center(p.id, p.cell, p.g) + Parts.offset(p.id, p.cell, p.g)
-	rb.linear_velocity = vel + Vector3(randf_range(-1, 1), randf_range(0, 2), randf_range(-1, 1)) * 1.5
-	rb.angular_velocity = Vector3(randf(), randf(), randf()) * 4.0
-	bits.append([rb, 25.0, 0.0, 25.0])
-	sound("pop", tr.origin, 4.0, 0.4)
-	if p.id in ["diesel", "motor", "prop", "jet", "rotor"]:
-		smoke(tr.origin, 1.0)
+	rb.global_transform = t.global_transform.orthonormalized()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(0.6, 0.35, t.z1 - t.z0 + 1.0)
+	cs.shape = bs
+	cs.position = Vector3(t.x, t.y - 0.6, (t.z0 + t.z1) * 0.5)
+	rb.add_child(cs)
+	t.reparent(rb)
+	for s in t.sprockets: s.visible = false
+	for i in t.multimesh.instance_count: # провисла и сложилась
+		var x: Transform3D = t.multimesh.get_instance_transform(i)
+		x.origin.y = lerpf(x.origin.y, t.y - 0.72, 0.8)
+		x.origin.x += sin(x.origin.z * 2.0) * 0.18
+		t.multimesh.set_instance_transform(i, x)
+	rb.linear_velocity = vel * 0.6
+	bits.append([rb, 40.0, 0.0, 40.0])
+
+var _hm := {}
+## След попадания: чёрная дыра с задранными светлыми краями или выбоина.
+func hole(m: MeshInstance3D, at: Vector3, n: Vector3, cal: float, through: bool) -> void:
+	if not _hm.has(through):
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.2, 0.27, 0.38, 0.62, 1.0]) if through else PackedFloat32Array([0.0, 0.1, 0.25, 0.4, 0.6, 1.0])
+		g.colors = PackedColorArray([Color(0, 0, 0, 1), Color(0, 0, 0, 1), Color(0.65, 0.62, 0.58, 1), Color(0.3, 0.27, 0.25, 0.95), Color(0.05, 0.04, 0.04, 0.65), Color(0, 0, 0, 0)]) if through else PackedColorArray([Color(0.35, 0.33, 0.31, 1), Color(0.6, 0.58, 0.55, 1), Color(0.35, 0.32, 0.3, 0.9), Color(0.07, 0.06, 0.06, 0.6), Color(0.03, 0.03, 0.03, 0.35), Color(0, 0, 0, 0)])
+		var tx := GradientTexture2D.new()
+		tx.gradient = g
+		tx.fill = GradientTexture2D.FILL_RADIAL
+		tx.fill_from = Vector2(0.5, 0.5)
+		tx.fill_to = Vector2(1.0, 0.5)
+		var mt := StandardMaterial3D.new()
+		mt.albedo_texture = tx
+		mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mt.roughness = 0.6
+		mt.metallic = 0.4
+		mt.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mt.render_priority = 2
+		var q := QuadMesh.new()
+		q.material = mt
+		_hm[through] = q
+	var h := MeshInstance3D.new()
+	h.name = "hole"
+	h.mesh = _hm[through]
+	h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.add_child(h)
+	var x := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var r := clampf(cal / 1000.0 * (4.2 if through else 5.0), 0.07, 0.9)
+	h.transform = Transform3D(Basis(x, n.cross(x), n) * Basis(Vector3.BACK, randf() * TAU), at + n * 0.012)
+	h.scale = Vector3(r * randf_range(0.85, 1.2), r, 1)
+
+## Рваный срез корпуса: тёмное нутро, рёбра жёсткости и загнутые лоскуты.
+func torn(node: Node3D, inv: Transform3D, poly: PackedVector3Array, dir: Vector3) -> void:
+	var ce := Vector3.ZERO
+	for v in poly: ce += v / poly.size()
+	var v3 := PackedVector3Array()
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		var ia := a.lerp(ce, 0.12) + dir * 0.18
+		var ib := b.lerp(ce, 0.12) + dir * 0.18
+		var ci := ce + dir * 0.3
+		v3.append_array([a, b, ia, b, ib, ia, ia, ib, ci])
+		for k in 2: # лоскуты обшивки торчат наружу
+			var p := a.lerp(b, k * 0.5)
+			var q := a.lerp(b, k * 0.5 + 0.5)
+			var t := p.lerp(q, randf()) - dir * randf_range(0.04, 0.24) + (p - ce) * randf_range(-0.12, 0.2)
+			v3.append_array([p, q, t])
+	for i in v3.size(): v3[i] = inv * v3[i]
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Hull.flat_arrays(v3))
+	am.surface_set_material(0, Parts.mat("scorch"))
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	mi.name = "torn"
+	node.add_child(mi)
 
 func _process(dt: float) -> void:
+	for i in range(fires.size() - 1, -1, -1):
+		var f = fires[i]
+		f[1] -= dt
+		f[3] -= dt
+		if f[1] <= 0.0 or not is_instance_valid(f[0]):
+			fires.remove_at(i)
+		elif f[3] <= 0.0:
+			f[3] = 0.12
+			fire(f[0].global_position + Vector3(randf_range(-1, 1), 0.3, randf_range(-1, 1)) * f[2], f[2])
 	if world:
 		puff_mat.set_shader_parameter("light", world.daylight)
 	for i in PN:

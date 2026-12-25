@@ -506,36 +506,52 @@ func reset_targets() -> void:
 			bs.size = bm.size
 			cs.shape = bs
 			rb.add_child(cs)
+			rb.set_meta("crate", true)
 			rb.position = Vector3(52 + x * 1.45, BASE + 0.71 + y * 1.41, 100)
 			dynamic.add_child(rb)
 
+var _baked := {}
 func _target(p: Vector3, armor: float, hp: float, yaw: float, ship := false) -> void:
 	var b := StaticBody3D.new()
 	b.collision_layer = 5
 	b.set_meta("target", {armor = armor, hp = hp, dead = false, ship = ship, cool = randf_range(2.0, 7.0), gun = Parts.gun("turret", {cal = clampf(45.0 + armor * 0.22, 45, 125)}), aa = Parts.gun("auto", {cal = 23})})
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.6, 0.24, 0.16).lerp(Color(0.25, 0.22, 0.24), clampf(armor / 380.0, 0, 1))
-	m.roughness = 0.8
-	b.set_meta("mat", m)
-	var bl := [[Vector3(3.4, 1.1, 6.4), Vector3(0, 1.0, 0)], [Vector3(2.1, 0.8, 2.6), Vector3(0, 1.95, 0.3)], [Vector3(0.18, 0.18, 4), Vector3(0, 2.0, -2.8)]]
-	if armor < 10.0:
-		bl = [[Vector3(2.2, 1.0, 5.0), Vector3(0, 0.9, 0)], [Vector3(2.2, 1.0, 1.5), Vector3(0, 1.9, -1.6)]]
-	if ship:
-		bl = [[Vector3(8, 4, 34), Vector3(0, 1, 0)], [Vector3(6, 5, 9), Vector3(0, 5.5, 4)], [Vector3(1, 7, 1), Vector3(0, 10, 4)]]
+	var kind := 2 if ship else (1 if armor < 10.0 else 0)
+	if not _baked.has(kind):
+		_baked[kind] = Parts.bake(Parts.template(["Танк", "Бронемашина", "Катер"][kind]), {})
+	var bk: Array = _baked[kind]
+	var body := {c1 = Color(0.55, 0.26, 0.17).lerp(Color(0.26, 0.25, 0.28), clampf(armor / 380.0, 0, 1)).to_html(false), c2 = "2b2622", drt = 0.5}
+	var pm := Parts.paint_mat({}, body, Vector3i(roundi(armor), 0, 0))
+	var scl := 3.6 if ship else 1.0
 	var tower := Node3D.new()
 	tower.name = "tower"
 	b.add_child(tower)
-	for d in bl:
+	tower.position = (bk[2] + Vector3.UP * 0.93) * scl
+	for k in 2:
 		var mi := MeshInstance3D.new()
-		mi.mesh = Parts._bevel(d[0])
-		mi.material_override = m
-		mi.position = d[1]
-		(tower if bl.find(d) > 0 and armor > 10.0 and not ship else b).add_child(mi)
+		mi.name = "mesh"
+		mi.mesh = bk[k]
+		mi.scale = Vector3.ONE * scl
+		for i in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_material(i) == Parts.mat("paint"): mi.set_surface_override_material(i, pm)
+		if k == 0: mi.position.y = 0.93 * scl
+		(b if k == 0 else tower).add_child(mi)
 		var cs := CollisionShape3D.new()
-		var bs := BoxShape3D.new()
-		bs.size = d[0]
-		cs.shape = bs
-		cs.position = d[1]
+		var key := "s%d%d" % [kind, k]
+		if not _baked.has(key):
+			var bb: AABB = mi.mesh.get_aabb()
+			if k == 1: # без ствола
+				bb = bb.intersection(AABB(Vector3(-1.4, -0.5, -1.5), Vector3(2.8, 1.5, 3.1)))
+			var sh := ConvexPolygonShape3D.new()
+			var pts := PackedVector3Array()
+			var sl := 0.28 if kind == 0 else 0.12
+			for i in 8:
+				var q := bb.position + bb.size * Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1)
+				if i & 2: q.z = lerpf(q.z, bb.get_center().z, sl if not i & 4 else 0.05)
+				pts.append(q * scl)
+			sh.points = pts
+			_baked[key] = sh
+		cs.shape = _baked[key]
+		cs.position = mi.position if k == 0 else tower.position
 		b.add_child(cs)
 	p.y = 0.0 if ship else height(p.x, p.z)
 	b.position = p
@@ -551,9 +567,37 @@ func damage(b: Node3D, d: float) -> void:
 	if t.hp <= 0.0:
 		t.dead = true
 		killed += 1
-		b.get_meta("mat").albedo_color = Color(0.06, 0.055, 0.05)
+		var tw: Node3D = b.get_node("tower")
+		for mi in [b.get_node("mesh"), tw.get_node("mesh")]:
+			var pv = null
+			for i in mi.mesh.get_surface_count():
+				var o = mi.get_surface_override_material(i)
+				if o is ShaderMaterial:
+					if pv == null:
+						pv = o.duplicate()
+						pv.set_shader_parameter("burn", 0.85)
+					mi.set_surface_override_material(i, pv)
 		if fx:
 			fx.explode.call_deferred(b.global_position + Vector3.UP * 2.0, 6.0, 0.0)
+			fx.burn(b, 40.0, 1.6 if not t.ship else 5.0)
+			if not t.ship: # боеукладка срывает башню
+				var bb: AABB = tw.get_node("mesh").mesh.get_aabb()
+				var cs := CollisionShape3D.new()
+				var bs := BoxShape3D.new()
+				bs.size = Vector3(bb.size.x, bb.size.y * 0.6, minf(bb.size.z, 3.0))
+				cs.shape = bs
+				var rb := RigidBody3D.new()
+				rb.collision_layer = 4
+				rb.collision_mask = 1
+				rb.mass = 6000.0 if t.armor > 10.0 else 900.0
+				dynamic.add_child(rb)
+				rb.global_transform = tw.global_transform
+				rb.add_child(cs)
+				tw.reparent(rb)
+				if b.get_child_count() > 2: b.get_child(b.get_child_count() - 1).queue_free()
+				rb.linear_velocity = Vector3(randf_range(-3, 3), randf_range(8, 14), randf_range(-3, 3))
+				rb.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-2, 2), randf_range(-3, 3))
+				fx.sparks(b.global_position + Vector3.UP * 1.5, Vector3.UP, 120.0)
 			fx.message.emit("Цель уничтожена: %d из %d" % [killed, targets.size()])
 
 ## Точка старта: [положение, курс, начальная скорость]

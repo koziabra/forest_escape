@@ -17,6 +17,15 @@ const OPTS := [["q", "Графика", ["Низкая", "Средняя", "Вы�
 var body := {}              # окраска всей машины
 var tune := false           # режим настройки детали
 var sel = null              # выбранная клетка
+var sculpt := false         # лепка корпуса
+var smode := 0              # 0 точка, 1 грань, 2 срез, 3 линия
+var pts: Array = []         # точки оболочки
+var picked: Array = []      # выбранные точки (места в машине)
+var dots: MultiMeshInstance3D
+var pull := false           # тянем точку
+var pull_d := Vector3.ZERO
+var btn_sculpt: Button
+const SMODES := ["Точка", "Грань блока", "Поперечный срез", "Линия вдоль"]
 var last_cfg := {}          # новая деталь наследует последние настройки своего типа
 var xray := false
 var panel: PanelContainer
@@ -25,7 +34,6 @@ var pbox: VBoxContainer
 var btn_tune: Button
 var btn_xray: Button
 var opt_menu: MenuButton
-var sel_mark: MeshInstance3D
 var push_t := 0.0
 var dirty := false
 
@@ -83,11 +91,21 @@ func _ready() -> void:
 	_floor()
 	com_mark = _mark(Color(1, 0.85, 0.1))
 	lift_mark = _mark(Color(0.2, 0.65, 1))
-	sel_mark = MeshInstance3D.new()
-	sel_mark.mesh = BoxMesh.new()
-	sel_mark.material_override = _flat(Color(0.3, 0.9, 1.0, 0.22))
-	sel_mark.visible = false
-	add_child(sel_mark)
+	dots = MultiMeshInstance3D.new()
+	dots.multimesh = MultiMesh.new()
+	dots.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	dots.multimesh.use_colors = true
+	var ds := SphereMesh.new()
+	ds.radial_segments = 10
+	ds.rings = 5
+	ds.radius = 0.5
+	ds.height = 1.0
+	var dm := _flat(Color.WHITE, true)
+	dm.vertex_color_use_as_albedo = true
+	ds.material = dm
+	dots.multimesh.mesh = ds
+	dots.visible = false
+	add_child(dots)
 	_make_icons()
 	_build_ui()
 	if not load_slot("auto"):
@@ -99,8 +117,7 @@ func _floor() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(110, 110)
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.34, 0.34, 0.33)
-	m.albedo_texture = Parts.noise_tex(false)
+	m.albedo_color = Color(0.17, 0.175, 0.175)
 	m.roughness = 0.75
 	m.metallic_specular = 0.2
 	m.normal_enabled = true
@@ -149,8 +166,7 @@ func _room() -> void:
 	bm.size = Vector3(110, 34, 110)
 	bm.flip_faces = true
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.3, 0.33, 0.34)
-	m.albedo_texture = Parts.noise_tex(false)
+	m.albedo_color = Color(0.15, 0.17, 0.175)
 	m.uv1_scale = Vector3(6, 6, 6)
 	m.roughness = 0.8
 	bm.material = m
@@ -282,15 +298,18 @@ func _build_ui() -> void:
 	var sl := []
 	for i in 5: sl.append("Сохранить в ячейку %d" % (i + 1))
 	for i in 5: sl.append("Загрузить ячейку %d" % (i + 1))
-	top.add_child(_menu("Мои машины", sl, _slot))
-	btn_tune = _button("Настроить", func(): tune = not tune; erase = false; sel = null; _show_panel(); _sync(), 96)
+	top.add_child(_menu("Гараж", sl, _slot))
+	btn_tune = _button("Настроить", func(): tune = not tune; sculpt = false; erase = false; sel = null; _show_panel(); _sync(), 88)
 	btn_tune.toggle_mode = true
 	top.add_child(btn_tune)
-	btn_erase = _button("Удалять", func(): erase = not erase; tune = false; sel = null; _show_panel(); _sync(), 84)
+	btn_sculpt = _button("Лепить", _toggle_sculpt, 72)
+	btn_sculpt.toggle_mode = true
+	top.add_child(btn_sculpt)
+	btn_erase = _button("Удалять", func(): erase = not erase; tune = false; sculpt = false; sel = null; _show_panel(); _sync(), 76)
 	btn_erase.toggle_mode = true
 	btn_erase.tooltip_text = "Клавиша X или правая кнопка мыши"
 	top.add_child(btn_erase)
-	btn_rot = _button("Поворот", func(): rot += 1; _sync(), 104)
+	btn_rot = _button("Поворот", func(): rot += 1; _sync(), 96)
 	top.add_child(btn_rot)
 	btn_sym = _button("Зеркало", func(): sym = not sym; _sync(), 84)
 	btn_sym.toggle_mode = true
@@ -304,7 +323,7 @@ func _build_ui() -> void:
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(sp)
-	opt_menu = _menu("Мир и графика", OPTS.map(func(o): return o[1]), _set_opt)
+	opt_menu = _menu("Мир", OPTS.map(func(o): return o[1]), _set_opt)
 	opt_menu.get_popup().hide_on_item_selection = false
 	top.add_child(opt_menu)
 	spot_opt = OptionButton.new()
@@ -394,7 +413,7 @@ func _set_cat(c: int) -> void:
 		var d: Dictionary = Parts.T[id]
 		if d.cat != c:
 			continue
-		var b := _button(d.name, func(): tool_id = id; erase = false; tune = false; sel = null; _show_panel(); rot = 0; _sync(), 126)
+		var b := _button(d.name, func(): tool_id = id; erase = false; tune = false; sculpt = false; sel = null; _show_panel(); rot = 0; _sync(), 126)
 		b.toggle_mode = true
 		b.icon = icons[id]
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -414,12 +433,13 @@ func _sync() -> void:
 	btn_rot.disabled = not Parts.T[tool_id].has("rots")
 	btn_tune.set_pressed_no_signal(tune)
 	btn_xray.set_pressed_no_signal(xray)
+	btn_sculpt.set_pressed_no_signal(sculpt)
 	for i in OPTS.size():
 		opt_menu.get_popup().set_item_text(i, "%s:  %s" % [OPTS[i][1], OPTS[i][2][opts[OPTS[i][0]]]])
 	for i in tabs.size():
 		tabs[i].set_pressed_no_signal(i == cat)
 	for id in part_btns:
-		part_btns[id].set_pressed_no_signal(id == tool_id and not erase and not tune)
+		part_btns[id].set_pressed_no_signal(id == tool_id and not erase and not tune and not sculpt)
 	var d: Dictionary = Parts.T[tool_id]
 	info.text = "Режим удаления: нажми на деталь" if erase else ("Нажми на любую деталь, чтобы изменить её" if tune else "%s — %d кг. %s" % [d.name, Parts.mass(tool_id, last_cfg.get(tool_id, {})), d.info])
 	info.modulate = Color.WHITE
@@ -491,6 +511,7 @@ func _push() -> void:
 func _undo() -> void:
 	if not undo.is_empty():
 		design = undo.pop_back()
+		picked = []
 		refresh()
 		_show_panel()
 
@@ -504,14 +525,15 @@ func refresh() -> void:
 		for q in Parts.cells(design[c][0], c, cfg(c)):
 			occ[q] = c
 		var v := Parts.visual(design[c][0], c, cfg(c), body)
-		v.position = Vector3(c)
-		v.basis = Parts.basis_of(design[c][1], design[c][0], cfg(c))
+		v.transform = Parts.place(c, design[c][1], design[c][0], cfg(c))
 		model.add_child(v)
 		nodes[c] = v
 		if design[c][0] == "track":
 			tn[c] = v
+	Parts.skin(design, nodes, body)
 	Track.build_all(tn, model)
 	_apply_xray()
+	_dots()
 	_stats()
 	save_slot("auto")
 	ghost_key = ""
@@ -530,14 +552,11 @@ func _apply_xray() -> void:
 				m.visible = xray
 			else:
 				m.material_override = gm if xray and hollow else null
-	if sel != null and design.has(sel):
-		var id: String = design[sel][0]
-		sel_mark.visible = true
-		var z := Parts.size(id, cfg(sel))
-		sel_mark.scale = z + Vector3.ONE * 0.12
-		sel_mark.position = Vector3(sel) + Parts.basis_of(design[sel][1]) * (Parts.center(id, sel, cfg(sel)) + Parts.offset(id, sel, cfg(sel)))
-	else:
-		sel_mark.visible = false
+		var on: bool = sel != null and c == sel
+		for m in nodes[c].find_children("*", "MeshInstance3D", true, false):
+			m.material_overlay = sel_over if on else null
+
+var sel_over := _flat(Color(0.3, 0.9, 1.0, 0.28))
 
 func _set_opt(i: int) -> void:
 	var o: Array = OPTS[i]
@@ -554,6 +573,242 @@ func load_opts(default_q: int) -> void:
 		for o in OPTS:
 			if j.has(o[0]): opts[o[0]] = clampi(int(j[o[0]]), 0, o[2].size() - 1)
 	_sync()
+
+# ---------- Лепка корпуса ----------
+
+func _toggle_sculpt() -> void:
+	sculpt = not sculpt
+	tune = false
+	erase = false
+	sel = null
+	picked = []
+	_dots()
+	_show_panel()
+	_sync()
+
+func _is_picked(p: Vector3) -> bool:
+	for q in picked:
+		if q.distance_squared_to(p) < 0.0004: return true
+	return false
+
+## Рисует ручки. Внутренние точки не показываем: их всё равно не видно.
+func _dots() -> void:
+	dots.visible = sculpt
+	if not sculpt: return
+	pts = Parts.points(design)
+	var mm := dots.multimesh
+	mm.instance_count = pts.size()
+	for i in pts.size():
+		var on := _is_picked(pts[i].p)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * dist * (0.017 if on else 0.011)), pts[i].p))
+		mm.set_instance_color(i, Color(1, 0.55, 0.1) if on else Color(0.55, 0.95, 1.0))
+
+func _near_point(at: Vector2, rad: float):
+	var best = null
+	var bd := INF
+	for q in pts:
+		if cam.is_position_behind(q.p): continue
+		var d := cam.unproject_position(q.p).distance_to(at)
+		var k := d + cam.global_position.distance_to(q.p) * 1.5 # ближняя точка важнее дальней
+		if d < rad and k < bd:
+			bd = k
+			best = q
+	return best
+
+func _pick_points(at: Vector2) -> void:
+	picked = []
+	if smode == 1:
+		var h := _pick(at)
+		if not h.is_empty() and occ.has(h[0]):
+			var c: Vector3i = occ[h[0]]
+			if design[c][0] in Parts.HULL:
+				var l := (Parts.basis_of(design[c][1]).inverse() * Vector3(h[1])).round()
+				var f := Parts.Hull.DIRS.find(l)
+				var tr := Parts.place(c, design[c][1], design[c][0], cfg(c))
+				var p := Parts.corners(design[c][0], cfg(c))
+				if f >= 0:
+					for i in Parts.Hull.FACES[f]: picked.append(tr * p[i])
+	else:
+		var q = _near_point(at, 34.0)
+		if q != null:
+			for o in pts:
+				var ok: bool = o.p.distance_to(q.p) < 0.01
+				if smode == 2: ok = absf(o.p.z - q.p.z) < 0.26
+				elif smode == 3: ok = absf(o.p.x - q.p.x) < 0.26 and absf(o.p.y - q.p.y) < 0.26
+				if ok: picked.append(o.p)
+	_dots()
+	_show_panel()
+
+## Двигает выбранные точки; f(точка) -> смещение. Зеркальная сторона повторяет.
+func _move(f: Callable, live := false) -> void:
+	if picked.is_empty():
+		note("Сначала выбери точку на корпусе")
+		return
+	if push_t <= 0.0: _push()
+	push_t = 1.0
+	var sd := 1.0
+	for q in picked:
+		if absf(q.x) > 0.01:
+			sd = signf(q.x)
+			break
+	var src := picked.duplicate()
+	var np := []
+	for o in Parts.points(design):
+		var p: Vector3 = o.p
+		var m := Vector3(-p.x, p.y, p.z)
+		var a := false
+		var b := false
+		for q in src:
+			if q.distance_squared_to(p) < 0.0004: a = true
+			if sym and q.distance_squared_to(m) < 0.0004: b = true
+		if not a and not b: continue
+		var d: Vector3
+		if sym and absf(p.x) < 0.01:
+			d = f.call(p)
+			d.x = 0.0
+		elif sym and signf(p.x) != sd:
+			d = f.call(m)
+			d.x = -d.x
+		else: d = f.call(p)
+		Parts.shift(design, o, d)
+		if a: np.append(o.p)
+	picked = np
+	if live:
+		Parts.skin(design, nodes, body, 1)
+		_dots()
+	else: _touch_cfg()
+
+func _pull_input(e: InputEvent) -> bool:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		if e.pressed and touches.size() < 2:
+			var q = _near_point(e.position, 34.0)
+			if q != null:
+				if not _is_picked(q.p):
+					if smode == 1: return false
+					_pick_points(e.position)
+				pull = true
+				pull_d = Vector3.ZERO
+				moved = 0.0
+				return true
+		elif not e.pressed and pull:
+			pull = false
+			refresh()
+			return true
+	elif e is InputEventMouseMotion and pull:
+		if touches.size() > 1:
+			pull = false
+			refresh()
+			return false
+		if picked.is_empty(): return true
+		# точка идёт за пальцем по двум осям; ось, что смотрит в камеру, не трогаем
+		var ax := [0, 1, 2]
+		ax.erase((cam.global_basis.z).abs().max_axis_index())
+		var o: Vector3 = picked[0]
+		var u := Vector3.ZERO
+		var w := Vector3.ZERO
+		u[ax[0]] = 0.1
+		w[ax[1]] = 0.1
+		var su := (cam.unproject_position(o + u) - cam.unproject_position(o)) * 10.0
+		var sw := (cam.unproject_position(o + w) - cam.unproject_position(o)) * 10.0
+		var det := su.cross(sw)
+		if absf(det) < 1.0: return true
+		pull_d[ax[0]] += e.relative.cross(sw) / det
+		pull_d[ax[1]] += su.cross(e.relative) / det
+		pull_d = pull_d.clampf(-1.0, 1.0)
+		var st := (pull_d / 0.05).round() * 0.05
+		if st != Vector3.ZERO:
+			pull_d -= st
+			_move(func(_p): return st, true)
+		return true
+	return false
+
+## Новый блок подхватывает уже вылепленные углы соседей.
+func _join(c: Vector3i) -> void:
+	if not design[c][0] in Parts.HULL: return
+	var g := cfg(c)
+	for k in ["sx", "sy", "sz"]:
+		if g.has(k): return
+	var rest := {}
+	for o in design:
+		if o == c or not design[o][0] in ["armor", "alu", "ponton", "cockpit", "diesel", "motor"]: continue
+		var og := cfg(o)
+		if not og.has("cor") or (o - c).length_squared() > 3: continue
+		var tr := Parts.place(o, design[o][1], design[o][0], og)
+		var p := Parts.corners(design[o][0], og)
+		for i in 8: rest[Vector3i(((Vector3(o) + Parts.basis_of(design[o][1]) * Parts.Hull.unit(i)) * 2.0).round())] = tr * p[i]
+	for q in Parts.points({c: design[c]}):
+		var k := Vector3i((q.p * 2.0).round())
+		if rest.has(k) and q.refs.size() == 1:
+			var one := {c: design[c]}
+			Parts.shift(one, q, rest[k] - q.p)
+			design[c] = one[c]
+
+func _sculpt_ui() -> void:
+	_lbl("ЛЕПКА КОРПУСА", 19, Color(1, 0.8, 0.4))
+	_lbl("Тяни голубые точки пальцем или мышью. Мимо точек — поворот камеры. «Зеркало» лепит обе стороны сразу.", 14, Color(0.75, 0.8, 0.8))
+	_choice("Что тянуть", SMODES, smode, func(i): smode = i; picked = []; _dots(); _show_panel())
+	_lbl("Выбрано точек: %d" % picked.size(), 15, Color(0.7, 0.9, 1.0))
+	if not picked.is_empty():
+		for a in [["Вбок", Vector3.RIGHT], ["Вверх", Vector3.UP], ["Вперёд", Vector3.FORWARD]]:
+			var h := HBoxContainer.new()
+			pbox.add_child(h)
+			var l := Label.new()
+			l.text = a[0]
+			l.custom_minimum_size.x = 74
+			h.add_child(l)
+			for v in [-0.25, -0.05, 0.05, 0.25]:
+				var sg: float = signf(picked[0].x) if a[0] == "Вбок" and picked[0].x != 0.0 else 1.0
+				h.add_child(_button("%+.2f" % v, func(): _move(func(_p): return a[1] * v * sg), 58))
+		if picked.size() > 1:
+			for a in [["Ширина", 0], ["Высота", 1], ["Длина", 2]]:
+				var h := HBoxContainer.new()
+				pbox.add_child(h)
+				var l := Label.new()
+				l.text = a[0]
+				l.custom_minimum_size.x = 74
+				h.add_child(l)
+				for v in [0.8, 0.95, 1.05, 1.25]:
+					h.add_child(_button("×%.2f" % v, func():
+						var o := Vector3.ZERO
+						for q in picked: o += q / picked.size()
+						if sym and smode != 1: o.x = 0.0
+						_move(func(p):
+							var d := Vector3.ZERO
+							d[a[1]] = (p[a[1]] - o[a[1]]) * (v - 1.0)
+							return d), 58))
+	_lbl("ВЕСЬ КОРПУС", 16, Color(1, 0.8, 0.4))
+	_slider("Скругление", 0, 100, 5, _avg_rnd(), "%", func(v):
+		if push_t <= 0.0: _push()
+		push_t = 1.0
+		for c in design:
+			if design[c][0] in Parts.HULL:
+				var g := cfg(c).duplicate()
+				g.rnd = v
+				design[c] = [design[c][0], design[c][1], g]
+		_touch_cfg())
+	_lbl("Готовая форма (можно нажать несколько раз):")
+	var fl := HFlowContainer.new()
+	pbox.add_child(fl)
+	for i in Parts.PRESETS.size():
+		fl.add_child(_button(Parts.PRESETS[i], func(): _push(); Parts.preset(design, i); picked = []; refresh(); _show_panel(), 100))
+	pbox.add_child(_button("Сбросить форму", func():
+		_push()
+		for c in design:
+			var g := cfg(c).duplicate()
+			g.erase("cor")
+			design[c] = [design[c][0], design[c][1], g]
+		picked = []
+		refresh()
+		_show_panel()))
+
+func _avg_rnd() -> float:
+	var a := 0.0
+	var n := 0
+	for c in design:
+		if design[c][0] in Parts.HULL:
+			a += Parts.val(design[c][0], cfg(c), "rnd")
+			n += 1
+	return a / maxi(n, 1)
 
 # ---------- Панель настройки ----------
 
@@ -626,17 +881,21 @@ func _color(name_: String, v: String, cb: Callable) -> void:
 	g.add_child(cp)
 
 func _show_panel() -> void:
-	panel.visible = tune
-	bar.visible = not tune
+	panel.visible = tune or sculpt
+	bar.visible = not panel.visible
 	for c in pbox.get_children():
 		c.queue_free()
+	if sculpt:
+		_sculpt_ui()
+		_apply_xray()
+		return
 	if not tune:
 		_apply_xray()
 		return
 	if sel == null or not design.has(sel):
 		sel = null
 		_lbl("ВСЯ МАШИНА", 19, Color(1, 0.8, 0.4))
-		_lbl("Здесь окраска целиком. Чтобы изменить одну деталь, нажми на неё.", 14, Color(0.75, 0.8, 0.8))
+		_lbl("Здесь окраска целиком. Чтобы изменить одну деталь, нажми на неё. Форму корпуса меняет кнопка «Лепить».", 14, Color(0.75, 0.8, 0.8))
 		_paint_ui(body, func(k, v): body[k] = v; _touch_cfg())
 		_apply_xray()
 		return
@@ -659,8 +918,10 @@ func _show_panel() -> void:
 			var m: Array = Parts.MODS[g.mod]
 			_lbl(m[10], 13, Color(0.75, 0.8, 0.8))
 			_slider(m[1], m[2], m[3], m[4], Parts.mod_amount(g), m[6], func(v): _set_cfg("amt", v))
+	var sec := {"sx": "РАЗМЕР", "ox": "ПОЛОЖЕНИЕ", "nb": "СТВОЛ", "rim": "КОЛЁСНЫЙ ДИСК", "bw": "ЛОПАСТИ", "tw": "ФОРМА БАШНИ" if id in ["turret", "auto"] else ""}
 	for p in Parts.params(id):
 		var k: String = p[0]
+		if sec.get(k, "") != "": _lbl(sec[k], 16, Color(1, 0.8, 0.4))
 		if p[2] is Array:
 			_choice(p[1], p[2], int(Parts.val(id, g, k)), func(i): _set_cfg(k, i))
 		else:
@@ -692,6 +953,7 @@ func _summary() -> void:
 	if Parts.T[id].cat == 4:
 		var d := Parts.gun(id, g)
 		if id in ["turret", "auto"]:
+			t += "\nРазброс на 1 км: %.1f м" % (d.sig * 1000.0)
 			t += "\nСкорость снаряда %d м/с, пробитие %d мм\nСнаряд %.1f кг, перезарядка %.2f с" % [d.v, d.pen, d.m, d.reload]
 		else:
 			t += "\nПробитие %d мм, урон %d" % [d.pen, d.dmg]
@@ -705,7 +967,7 @@ func _write(c: Vector3i, g: Dictionary) -> void:
 	design[c] = [design[c][0], design[c][1], g]
 	var m := Vector3i(-c.x, c.y, c.z)
 	if sym and c.x != 0 and design.has(m) and design[m][0] == design[c][0]:
-		design[m] = [design[m][0], design[m][1], g.duplicate()]
+		design[m] = [design[m][0], design[m][1], Parts.mirror_cfg(g)]
 
 ## Меняет одну настройку. Размер крыла может не поместиться — тогда откат.
 func _set_cfg(k: String, v, live := true) -> void:
@@ -728,7 +990,7 @@ func _set_cfg(k: String, v, live := true) -> void:
 					return
 	_write(sel, g)
 	var keep := g.duplicate()
-	for x in ["mod", "amt", "ox", "oy", "oz"]: keep.erase(x)
+	for x in ["mod", "amt", "ox", "oy", "oz", "cor", "yw", "rol"]: keep.erase(x)
 	last_cfg[id] = keep
 	if live: _touch_cfg()
 
@@ -743,7 +1005,7 @@ func _copy_all() -> void:
 	for c in design.keys():
 		if design[c][0] != id: continue
 		var g := src.duplicate()
-		for k in ["mod", "amt", "sp", "ch"]: # модули и габариты крыльев у каждой детали свои
+		for k in ["mod", "amt", "sp", "ch", "cor", "ox", "oy", "oz", "yw", "rol", "ptx"]: # модули и габариты крыльев у каждой детали свои
 			g.erase(k)
 			if cfg(c).has(k): g[k] = cfg(c)[k]
 		design[c] = [id, design[c][1], g]
@@ -890,9 +1152,11 @@ func _place(hit: Array) -> void:
 				design.erase(k)
 	var ng: Dictionary = last_cfg.get(tool_id, {})
 	design[c] = [tool_id, rot, ng.duplicate()]
+	_join(c)
 	var mc := Vector3i(-c.x, c.y, c.z)
 	if sym and c.x != 0 and tool_id != "cockpit" and _free(tool_id, mc):
-		design[mc] = [tool_id, Parts.mirror_rot(rot), ng.duplicate()]
+		design[mc] = [tool_id, Parts.mirror_rot(rot), Parts.mirror_cfg(ng)]
+		_join(mc)
 	refresh()
 
 func _delete(hit: Array) -> void:
@@ -908,6 +1172,9 @@ func _delete(hit: Array) -> void:
 	refresh()
 
 func _act(at: Vector2, del: bool) -> void:
+	if sculpt and not del:
+		_pick_points(at)
+		return
 	var h := _pick(at)
 	if tune and not del:
 		sel = occ[h[0]] if not h.is_empty() and occ.has(h[0]) else null
@@ -920,6 +1187,8 @@ func _act(at: Vector2, del: bool) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if not visible:
+		return
+	if sculpt and _pull_input(e):
 		return
 	if e is InputEventScreenTouch:
 		if e.pressed: touches[e.index] = e.position
@@ -963,8 +1232,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_R: rot += 1; _sync()
-			KEY_X: erase = not erase; tune = false; _show_panel(); _sync()
-			KEY_C: tune = not tune; erase = false; sel = null; _show_panel(); _sync()
+			KEY_G: _toggle_sculpt()
+			KEY_X: erase = not erase; tune = false; sculpt = false; _show_panel(); _sync()
+			KEY_C: tune = not tune; sculpt = false; erase = false; sel = null; _show_panel(); _sync()
 			KEY_V: xray = not xray; _sync(); _apply_xray()
 			KEY_M: sym = not sym; _sync()
 			KEY_Z: _undo()
@@ -977,7 +1247,7 @@ func _pan(d: Vector2) -> void:
 func _hover(at: Vector2) -> void:
 	var h := _pick(at)
 	var c = null
-	if not h.is_empty() and not erase and not tune:
+	if not h.is_empty() and not erase and not tune and not sculpt:
 		c = _fit(tool_id, h)
 	var key := str(c) + tool_id + str(rot)
 	if key == ghost_key:
@@ -988,8 +1258,7 @@ func _hover(at: Vector2) -> void:
 		ghost = null
 	if c != null:
 		ghost = Parts.visual(tool_id, c, last_cfg.get(tool_id, {}))
-		ghost.position = Vector3(c)
-		ghost.basis = Parts.basis_of(rot, tool_id, last_cfg.get(tool_id, {}))
+		ghost.transform = Parts.place(c, rot, tool_id, last_cfg.get(tool_id, {}))
 		add_child(ghost)
 		for m in ghost.find_children("*", "MeshInstance3D", true, false):
 			m.material_override = _flat(Color(0.5, 1, 0.5, 0.35))

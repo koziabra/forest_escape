@@ -213,7 +213,7 @@ func _t_inside() -> void:
 				g[p[0]] = p[side] if not p[2] is Array else (0 if side == 2 else p[2].size() - 1)
 			var m := Parts.mass(id, g)
 			var n = Parts.visual(id, Vector3i(1, 0, 0), g)
-			if not (m > 0.0 and m < 60000.0) or Parts.shape(id, g) == null: check("деталь " + id, false, [g, m])
+			if not (m > 0.0 and m < 300000.0) or Parts.shape(id, g) == null: check("деталь " + id, false, [g, m])
 			n.free()
 	check("крайние настройки всех деталей", true)
 	var d := Parts.template("Танк")
@@ -255,7 +255,7 @@ func _t_inside() -> void:
 	v.assist = false
 	v.in_y = -1
 	await wait(3)
-	check("тонкое крыло ломается от перегрузки", v.parts.size() < d.size(), v.parts.size())
+	check("тонкое крыло ломается от перегрузки", v.parts.size() < d.size() or v.parts.any(func(p): return p.id == "wing" and Parts.val("wing", p.g, "sp") < 3), v.parts.size())
 	print("== Ветер, волны, ответный огонь")
 	world.wind_k = 2
 	world.sea = 1
@@ -285,3 +285,60 @@ func _t_inside() -> void:
 	for p in v.parts: hp += p.hp
 	check("мишени стреляют и попадают", hp < hp0, [hp0, hp, v.parts.size()])
 	world.hostile = false
+	print("== Лепка и разрушения")
+	for n in Parts.TEMPLATES:
+		var t := Parts.template(n)
+		for k in Parts.PRESETS.size(): Parts.preset(t, k)
+		var bad := 0
+		for c in t:
+			var m := Parts.mass(t[c][0], t[c][2] if t[c].size() > 2 else {})
+			if is_nan(m) or m <= 0.0: bad += 1
+		check("лепка: " + n, bad == 0, bad)
+	var q := Parts.template("Танк")
+	var hc := []
+	for c in q:
+		if q[c][0] in Parts.HULL: hc.append({k = c, p = Parts.corners(q[c][0], q[c][2] if q[c].size() > 2 else {}), r = 0.5})
+	var t0 := Time.get_ticks_usec()
+	for i in 5: Parts.Hull.build(hc.map(func(e): return {k = e.k, r = e.r, p = PackedVector3Array(Array(e.p).map(func(x): return x + Vector3(e.k)))}), 2)
+	print("   оболочка танка: %.1f мс" % ((Time.get_ticks_usec() - t0) / 5000.0))
+	start(Parts.template("Танк"), 0)
+	await wait(1)
+	var track = null
+	for p in v.parts:
+		if p.id == "track" and p.cell.x > 0: track = p; break
+	v._hurt(track, 60.0)
+	await wait(0.2)
+	check("гусеница слетела", v.tracks.size() == 1 and track.has("thrown"), v.tracks.size())
+	v.in_y = 1
+	await wait(3)
+	check("без гусеницы тянет вбок", absf(v.global_rotation.y) > 0.15 or v.speed < 4.0, [v.global_rotation.y, v.speed])
+	v.in_y = 0
+	for w in v.wheels:
+		if w.has("thrown"): w.thrown = 0.05
+	await wait(0.5)
+	check("гусеницу натянули", v.tracks.size() == 2, v.tracks.size())
+	var n0: int = fx.bits.size()
+	for p in v.parts:
+		if p.mod == "ammo":
+			for o in v.parts:
+				if o.id == "turret":
+					o.toss = true
+					v._hurt(o, 101.0)
+	await wait(0.3)
+	check("башню срывает целиком", not v.parts.any(func(p): return p.id == "turret") and fx.bits.size() > n0, fx.bits.size())
+	start(Parts.template("Самолёт"), 4)
+	await wait(0.5)
+	var wp = null
+	for p in v.parts:
+		if p.id == "wing" and p.cell.x == 4: wp = p
+	var m0: float = v.mass
+	v._hurt(wp, 120.0)
+	await wait(0.4)
+	check("крыло ломается по месту", v.mass < m0 and v.parts.has(wp) and Parts.val("wing", wp.g, "sp") < 3, Parts.val("wing", wp.g, "sp"))
+	start(Parts.template("Бронемашина"), 0)
+	await wait(0.5)
+	var pc: int = v.parts.size()
+	v.linear_velocity = Vector3(0, 0, -30)
+	v.hits.append([v.by_cell[Vector3i(1, 1, -2)], 26.0, Vector3(1, 1, -3), Vector3(0, 0, 1)])
+	await wait(0.5)
+	check("сильный удар разваливает на куски", v.parts.size() < pc, [pc, v.parts.size(), fx.bits.size()])

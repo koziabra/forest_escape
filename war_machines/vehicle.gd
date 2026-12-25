@@ -1,4 +1,5 @@
 extends RigidBody3D
+const Hull := preload("res://hull.gd")
 ## Собранная машина: одно твёрдое тело, силы считаются отдельно для каждой детали.
 
 const Parts := preload("res://parts.gd")
@@ -119,9 +120,10 @@ func setup(design: Dictionary, body := {}) -> void:
 		var g: Dictionary = design[c][2] if design[c].size() > 2 else {}
 		var b := Parts.basis_of(rot, id, g)
 		var p := {id = id, cell = c, rot = rot, g = g, basis = b, side = Parts.side(c), alive = true, cells = Parts.cells(id, c, g), hp = 100.0, mod = g.get("mod", "") if id in Parts.HOLLOW else ""}
-		p.pos = Vector3(c) + Parts.basis_of(rot) * (Parts.center(id, c, g) + Parts.offset(id, c, g))
+		_locate(p)
 		p.mass0 = Parts.mass(id, g)
 		p.size = Parts.size(id, g)
+		p.box = Parts.box(id, g)
 		if p.mod != "":
 			p.amt = Parts.mod_amount(g)
 			p.mod0 = Parts.MODS[p.mod][9]
@@ -134,8 +136,7 @@ func setup(design: Dictionary, body := {}) -> void:
 			p.tank = 250.0
 		p.tank0 = p.get("tank", 0.0)
 		p.node = Parts.visual(id, c, g, body)
-		p.node.position = Vector3(c)
-		p.node.basis = b
+		p.node.transform = Parts.place(c, rot, id, g)
 		mounted.add_child(p.node)
 		var cs := CollisionShape3D.new()
 		cs.shape = Parts.shape(id, g)
@@ -151,8 +152,23 @@ func setup(design: Dictionary, body := {}) -> void:
 		for q in p.cells:
 			by_cell[q] = p
 		parts.append(p)
+	var ds := {}
+	var nd := {}
+	for p in parts:
+		ds[p.cell] = [p.id, p.rot, p.g]
+		nd[p.cell] = p.node
+	paint_body = body
+	inner = Parts.skin(ds, nd, body)
 	_rebuild()
 	_detect_kind()
+
+var paint_body := {}
+var inner := {}          # клетка -> {сосед: контур общей грани}, чтобы показать рваное нутро
+var holes := 0
+var dent_t := 0.0
+
+func _locate(p: Dictionary) -> void:
+	p.pos = Vector3(p.cell) + Parts.basis_of(p.rot) * (Parts.center(p.id, p.cell, p.g) + Parts.offset(p.id, p.cell, p.g))
 
 ## Клетки деталей, соединённых с кабиной.
 static func connected(design: Dictionary) -> Array:
@@ -244,7 +260,9 @@ func _rebuild() -> void:
 				p.w = Parts.val(id, g, "w")
 				p.trav = Parts.val(id, g, "trav")
 				p.str = deg_to_rad(Parts.val(id, g, "str")) if id.begins_with("wheel") else 0.0
-				p.drv = id == "track" or (id != "gear" and Parts.val(id, g, "drv") > 0)
+				if id.begins_with("wheel") and p.hp < 60.0: # спустило колесо
+					p.r *= 0.82
+				p.drv = (id == "track" and not p.has("thrown")) or (id != "gear" and Parts.val(id, g, "drv") > 0)
 				p.tyre = int(Parts.val(id, g, "tyre")) if id.begins_with("wheel") else 0
 				if not p.has("z"):
 					p.z = Vector2.ZERO
@@ -259,7 +277,7 @@ func _rebuild() -> void:
 				var swp := deg_to_rad(Parts.val(id, g, "swp"))
 				var dih := deg_to_rad(Parts.val(id, g, "dih")) if id != "fin" else 0.0
 				var ch := Parts.val(id, g, "ch") if id == "wing" else 1.0
-				p.area = sp * ch * (1.0 - (Parts.val(id, g, "tap") / 200.0 if id == "wing" else 0.0))
+				p.area = (0.45 + 0.55 * clampf(p.hp / 70.0, 0.0, 1.0)) * sp * ch * (1.0 - (Parts.val(id, g, "tap") / 200.0 if id == "wing" else (Parts.val(id, g, "tap") - 25.0) / 230.0))
 				p.swp = swp
 				p.fr = Basis(Vector3.BACK, dih * p.side) # собственная система панели с учётом поперечного V
 				p.inc = deg_to_rad(Parts.val(id, g, "inc")) if id != "fin" else 0.0
@@ -330,7 +348,7 @@ func _rebuild() -> void:
 	tracks.clear()
 	var tn := {}
 	for w in wheels:
-		if w.id == "track":
+		if w.id == "track" and not w.has("thrown"):
 			tn[w.cell] = w.node
 	tracks = Track.build_all(tn, mounted)
 	_sum_fuel()
@@ -409,12 +427,153 @@ func _systems(dt: float) -> void:
 func _hurt(p: Dictionary, d: float) -> bool:
 	if god or not p.alive:
 		return false
+	var was: float = p.hp
 	p.hp -= d
 	if p.hp > 0.0:
+		if was >= 50.0 and p.hp < 50.0:
+			if p.id == "track": _throw_track(p)
+			_char(p, 0.45)
+			stale = true
+		elif was >= 60.0 and p.hp < 60.0 and p.id.begins_with("wheel"):
+			note.emit("Колесо пробито")
+			stale = true
+		elif p.id in ["wing", "stab", "fin"]: stale = true
+		return false
+	if p.id == "wing" and p.hp > -80.0 and _snap(p, 0):
 		return false
 	p.alive = false
+	p.burst = p.hp < -25.0
 	dead.append(p)
 	return true
+
+var stale := false
+
+## Обугливание: краска темнеет вокруг повреждения.
+func _char(p: Dictionary, k: float) -> void:
+	k = maxf(k, p.get("burn", 0.0))
+	p.burn = k
+	for m in p.node.find_children("*", "MeshInstance3D", true, false):
+		for i in m.get_surface_override_material_count():
+			var o = m.get_surface_override_material(i)
+			if o is ShaderMaterial:
+				if not o.has_meta("own"):
+					o = o.duplicate()
+					o.set_meta("own", true)
+					m.set_surface_override_material(i, o)
+				o.set_shader_parameter("burn", k)
+
+## Гусеница слетает: борт теряет тягу, экипаж потом натягивает её обратно.
+func _throw_track(p: Dictionary) -> void:
+	if p.has("thrown"): return
+	note.emit("Гусеница порвана! Экипаж чинит")
+	for t in tracks:
+		if t.hubs.any(func(h): return h.get_parent() == p.node) and fx:
+			fx.belt(t, linear_velocity)
+			tracks.erase(t)
+			break
+	var c: Vector3i = p.cell
+	for dz in [-1, 1]:
+		var q := c
+		while by_cell.has(q) and by_cell[q].id == "track":
+			by_cell[q].thrown = 24.0 / (1.0 + crew * 0.5)
+			q += Vector3i(0, 0, dz)
+	stale = true
+
+## Крыло ломается по месту: остаётся keep метров, остальное улетает.
+func _snap(p: Dictionary, keep: int) -> bool:
+	var sp := int(Parts.val("wing", p.g, "sp"))
+	if keep < 1: keep = randi_range(1, maxi(sp - 1, 1))
+	if sp < 2 or keep >= sp: return false
+	var ch := Parts.val("wing", p.g, "ch")
+	var tap := Parts.val("wing", p.g, "tap") / 100.0
+	var mid := ch * (1.0 - tap * keep / sp)
+	var og: Dictionary = p.g.duplicate(true)
+	og.sp = sp - keep
+	og.ch = maxf(mid, 1.0)
+	og.tap = 100.0 * (1.0 - ch * (1.0 - tap) / mid)
+	var oc: Vector3i = p.cell + Vector3i(keep * p.side, 0, 0)
+	var o := {id = "wing", cell = oc, rot = p.rot, g = og, basis = p.basis, side = p.side, size = Parts.size("wing", og), hp = 0.0}
+	o.mass = Parts.mass("wing", og)
+	_locate(o)
+	o.node = Parts.visual("wing", oc, og, paint_body)
+	o.node.transform = Parts.place(oc, p.rot, "wing", og)
+	o.node.position += Vector3(0, tan(deg_to_rad(Parts.val("wing", og, "dih"))) * keep, tan(deg_to_rad(Parts.val("wing", og, "swp"))) * keep)
+	mounted.add_child(o.node)
+	var ocs := CollisionShape3D.new()
+	ocs.shape = Parts.shape("wing", og)
+	o.shape = ocs
+	var g: Dictionary = p.g.duplicate(true)
+	g.sp = keep
+	g.tap = 100.0 * tap * keep / sp
+	p.g = g
+	p.hp = 45.0
+	p.node.queue_free()
+	p.node = Parts.visual("wing", p.cell, g, paint_body)
+	p.node.transform = Parts.place(p.cell, p.rot, "wing", g)
+	mounted.add_child(p.node)
+	_locate(p)
+	p.size = Parts.size("wing", g)
+	p.box = Parts.box("wing", g)
+	p.mass0 = Parts.mass("wing", g)
+	p.shape.shape = Parts.shape("wing", g)
+	p.shape.position = p.pos
+	for q in p.cells:
+		if by_cell.get(q) == p: by_cell.erase(q)
+	p.cells = Parts.cells("wing", p.cell, g)
+	for q in p.cells: by_cell[q] = p
+	_dent(p.pos + Vector3(p.side * keep * 0.5, 0, 0), Vector3(-p.side * 0.5, 0.5, 0), 0.25, 0.7)
+	if fx: fx.chunk([o], self, linear_velocity, angular_velocity)
+	else: o.node.queue_free()
+	part_lost.emit("wing")
+	note.emit("Сломалось крыло!")
+	stale = true
+	return true
+
+## Мнёт обшивку вокруг точки (координаты машины). Меняется и вид, и форма для столкновений.
+func _dent(at: Vector3, dir: Vector3, depth: float, rad: float) -> void:
+	var n := 0
+	for p in parts:
+		var bb: AABB = p.box
+		var l: Vector3 = p.basis.inverse() * (at - p.pos)
+		if bb.grow(rad * 1.3).has_point(l) == false or n > 9: continue
+		n += 1
+		for m in p.node.find_children("*", "MeshInstance3D", true, false):
+			if m.mesh == null or m.name in ["module", "wheel", "spin", "flame", "cone", "hole"] or not m.is_visible_in_tree() and in_view: continue
+			var x: Transform3D = mounted.global_transform.affine_inverse() * m.global_transform
+			var xi := x.affine_inverse()
+			var f := func(v: Vector3) -> Vector3:
+				var w := x * v
+				var e := w.distance_squared_to(at) / (rad * rad)
+				if e > 2.2: return Vector3.ZERO
+				var ns := sin(w.x * 9.1 + w.z * 5.3) * cos(w.y * 7.7 - w.z * 6.1)
+				var ds := depth * exp(-e * 1.7) * (0.75 + 0.45 * ns)
+				return xi.basis * (dir * ds + Vector3(ns, sin(w.z * 11.0), cos(w.x * 8.0)) * ds * 0.18)
+			var nm := Hull.crumple(m.mesh, f)
+			if nm:
+				var keep := []
+				for i in m.get_surface_override_material_count(): keep.append(m.get_surface_override_material(i))
+				m.mesh = nm
+				for i in keep.size(): m.set_surface_override_material(i, keep[i])
+		if p.shape.shape is ConvexPolygonShape3D:
+			var pts: PackedVector3Array = p.shape.shape.points
+			for i in pts.size():
+				var e: float = pts[i].distance_squared_to(l) / (rad * rad)
+				pts[i] += (p.basis.inverse() * dir) * depth * exp(-e * 1.7) * 0.8
+			p.shape.shape.points = pts
+
+## Пробоина или выбоина на поверхности детали.
+func _hole(p: Dictionary, at: Vector3, d: Vector3, cal: float, through: bool) -> void:
+	if fx == null or holes > 90 or cal < 5.0: return
+	var m = p.node.get_node_or_null("yaw/m") if p.node.has_node("yaw") else p.node.get_node_or_null("m")
+	if m == null: m = p.node.get_node_or_null("h/m")
+	if m == null or m.mesh == null: return
+	var x: Transform3D = (mounted.global_transform.affine_inverse() * m.global_transform).affine_inverse()
+	var tm: TriangleMesh = m.mesh.generate_triangle_mesh()
+	if tm == null: return
+	var h: Dictionary = tm.intersect_ray(x * (at - d * 1.2), (x.basis * d).normalized())
+	if h.is_empty(): return
+	holes += 1
+	fx.hole(m, h.position, h.normal, cal, through)
 
 var dead: Array = []
 
@@ -423,29 +582,38 @@ func take_hit(at: Vector3, dir: Vector3, gd: Dictionary, pen: float, normal: Vec
 	var l := to_local(at)
 	var d := (dir * global_basis).normalized()
 	var cs := maxf(absf(dir.normalized().dot(normal)), 0.12)
-	var seen := {}
 	var first := true
-	for i in 60:
-		var q := Vector3i((l + d * (0.05 + i * 0.12)).round())
-		if not by_cell.has(q):
+	var path := []
+	for p in parts:
+		var o: Vector3 = p.basis.inverse() * (l - d * 0.4 - p.pos)
+		var q = p.box.intersects_ray(o, p.basis.inverse() * d)
+		if q != null and o.distance_to(q) < 7.0:
+			path.append([o.distance_to(q), p])
+	path.sort_custom(func(a, b): return a[0] < b[0])
+	for e in path:
+		var p: Dictionary = e[1]
+		if not p.alive:
 			continue
-		var p: Dictionary = by_cell[q]
-		if seen.has(p) or not p.alive:
-			continue
-		seen[p] = true
 		var a := Parts.armor_mm(p.id, p.g) / (cs if first else 1.0)
 		if first and cs < 0.3 and a > gd.cal * 0.4 and not gd.get("heat", false):
 			note.emit("Рикошет от нашей брони!")
+			_hole(p, l, d, gd.cal, false)
+			_dent(l, d, gd.cal * 0.0003, 0.35)
 			return
 		if pen < a:
 			if first:
 				note.emit("Броня выдержала: %d мм против %d мм" % [int(a), int(pen)])
+				_hole(p, l, d, gd.cal, false)
+				if gd.cal > 30.0: _dent(l, d, clampf(gd.cal * 0.0011, 0.02, 0.2), 0.45)
 				if gd.boom > 3.0: _hurt(p, 12.0)
 			return
 		pen -= a
 		var dm: float = gd.dmg * randf_range(0.5, 1.0) * (1.0 if first else 0.7)
 		if first:
 			note.emit("Нас пробили: %s" % Parts.T[p.id].name)
+			_hole(p, l, d, gd.cal, true)
+			if gd.cal > 30.0: _dent(l, d, clampf(gd.cal * 0.0008, 0.02, 0.15), 0.35)
+			if fx: fx.sparks(at, normal, gd.cal)
 		first = false
 		_hurt(p, dm)
 		if p.mod == "fuel" and p.amt > 5.0 and randf() < 0.55:
@@ -456,7 +624,13 @@ func take_hit(at: Vector3, dir: Vector3, gd: Dictionary, pen: float, normal: Vec
 			p.amt = 0.0
 			if fx: fx.explode.call_deferred(to_global(p.pos), 7.0, 0.0)
 			for o in parts:
-				if (o.pos - p.pos).length() < 2.6: _hurt(o, randf_range(60, 160))
+				if o != p and (o.pos - p.pos).length() < 2.6:
+					_dent(o.pos, (o.pos - p.pos).normalized(), 0.3, 0.8)
+					if o.id in ["turret", "auto"]: # башню срывает целиком
+						o.toss = true
+						_hurt(o, 100.0)
+						o.burst = false
+					else: _hurt(o, randf_range(60, 160))
 		elif p.id in ["diesel", "motor"]:
 			note.emit("Повреждён двигатель")
 			fire_t = maxf(fire_t, 12.0 if randf() < 0.3 else 0.0)
@@ -512,6 +686,18 @@ func _physics_process(dt: float) -> void:
 		var dd := dead.duplicate()
 		dead.clear()
 		_remove(dd, true)
+		stale = false
+	dent_t = maxf(dent_t - dt, 0.0)
+	for w in wheels:
+		if w.has("thrown"):
+			w.thrown -= dt
+			if w.thrown <= 0.0:
+				w.erase("thrown")
+				w.hp = maxf(w.hp, 70.0)
+				stale = true
+	if stale and not parts.is_empty():
+		stale = false
+		_rebuild()
 	if parts.is_empty():
 		return
 	var b := global_basis
@@ -581,12 +767,16 @@ func _ground(dt: float) -> void:
 		w.nrm = hit.normal
 		var soft: float = world.soft(hit.position, hit.collider) if world else 0.0
 		w.mu = world.grip(hit.position, hit.collider) if world else 0.8
-		if w.id != "track":
+		if w.has("thrown"):
+			w.mu *= 0.55
+		elif w.id != "track":
+			if w.hp < 60.0: w.mu *= 0.6
 			w.mu *= [1.0, lerpf(1.12, 0.72, soft), lerpf(0.88, 1.18, soft)][w.tyre]
 			w.mu *= clampf(1.12 - 0.12 * w.n / (w.w * w.r * 90000.0), 0.7, 1.12) # перегруженная шина держит хуже
 		# мягкий грунт: чем выше давление на него, тем глубже колея и больше сопротивление
 		var prs: float = w.n / (w.w * (1.0 if w.id == "track" else w.r * 0.7)) / 100000.0
 		w.roll = (0.035 if w.id == "track" else 0.012) + soft * minf(0.035 * prs, 0.22)
+		if w.has("thrown"): w.roll = 0.2 # голые катки зарываются
 		w.soft = soft
 		var vup := _pv(hit.position).dot(up)
 		var f: float = w.k * comp - w.c * vup
@@ -610,8 +800,10 @@ func _ground(dt: float) -> void:
 	var r := av / top_v
 	if shift_t <= 0.0 and on_ground:
 		# вверх — только если тяги следующей передачи хватит, чтобы не терять скорость (важно на подъёме)
-		var pull := minf(power * 0.8 / top_v, total_n * 0.85) / mass
-		if r > 0.95 and gear < (5 if speed > 0 else 1) and acc_f > pull * (1.0 - gears[gear] / gears[gear + 1]):
+		var cv := 1.2 - 0.2 * r if r < 1.0 else maxf(0.0, 1.0 - (r - 1.0) * 12.0)
+		var resist := absf(drive) * minf(power * 0.8 * cv / top_v, total_n * 0.85) / mass - acc_f
+		var up_ok: bool = r > 0.95 and gear < (5 if speed > 0 else 1)
+		if up_ok and absf(drive) * minf(power * 0.8 * 1.05 / (gears[gear + 1] * vmax), total_n * 0.85) / mass > resist + 0.03:
 			gear += 1
 			shift_t = 0.25
 		elif gear > 0 and (av < gears[gear - 1] * vmax * 0.7 or (acc_f < -0.1 and av < gears[gear - 1] * vmax * 0.93)):
@@ -732,6 +924,9 @@ func _water(_dt: float) -> void:
 			k.z += 22.0 * sub * (0.4 if p.id in ["wedge", "nose"] else 1.0)
 		var df := Vector3(-lv.x * (absf(lv.x) * k.x + 300 * sub), -lv.y * (absf(lv.y) * k.y + 900 * sub), -lv.z * (absf(lv.z) * k.z + 12 * sub))
 		var fl: float = p.mass / get_physics_process_delta_time() * 0.4
+		# скула борта, на который сносит, глиссирует и выталкивает его вверх: катер кренится внутрь поворота
+		if absf(lv.x) > 0.5 and not by_cell.has(p.cell + Vector3i(signi(int(signf(lv.x))), 0, 0)):
+			df.y += absf(df.x) * 1.5
 		df = df.limit_length(maxf(fl * lv.length(), 0.0))
 		_force(f + global_basis * df, at)
 	for p in screws:
@@ -745,7 +940,7 @@ func _water(_dt: float) -> void:
 		var t := in_y * t0 / (1.0 + absf(speed) * t0 / maxf(pw, 1.0)) if kind == "ground" else 0.0
 		var dir := (-global_basis.z).rotated(global_basis.y, in_x * 0.55 * (1.0 if p.pos.z > com.z else -1.0))
 		# руль работает и от набегающего потока
-		var rud := global_basis.x * (-in_x * speed * absf(speed) * 60.0)
+		var rud := global_basis.x * (-in_x * speed * absf(speed) * 45.0)
 		_force((dir * t + rud) * wet, at)
 		p.spin = in_y * 40.0
 
@@ -860,7 +1055,8 @@ func _air(dt: float, rho: float) -> void:
 		# прочность: перегруженное крыло отрывается
 		p.over = p.over + dt if absf(ln) > p.lmax else 0.0
 		if p.over > 0.15 and not god:
-			broken.append(p)
+			if p.id == "wing" and _snap(p, 0): p.over = 0.0
+			else: broken.append(p)
 		var f := fr * (Vector3(ln, 0, -lf) if fin else Vector3(0, ln, -lf))
 		_force(b * f, to_global(p.ac))
 	if cl_n > 0.0:
@@ -1010,6 +1206,7 @@ func _weapons(dt: float) -> void:
 			ammo["Бомбы"] = ammo.get("Бомбы", 0) + 1
 		var gd: Dictionary = g.gd
 		g.cool = maxf(g.get("cool", 0.0) - dt, 0.0)
+		g.heat = maxf(g.get("heat", 0.0) - dt * 0.2, 0.0)
 		if g.id == "turret":
 			if g.cool >= reload_left:
 				reload_left = g.cool
@@ -1020,6 +1217,10 @@ func _weapons(dt: float) -> void:
 		if g.id in ["turret", "auto"]:
 			_aim_turret(g, gd, dt)
 		if (g.id in ["rockets", "bomb"] and not fire2) or (not g.id in ["rockets", "bomb"] and not fire1) or g.cool > 0.0:
+			continue
+		if g.hp < 25.0 and g.has("mag"):
+			note.emit("Орудие разбито")
+			g.cool = 3.0
 			continue
 		if g.has("mag") and not g.id in ["rockets", "bomb"] and not god:
 			if g.mag > 0:
@@ -1041,7 +1242,16 @@ func _weapons(dt: float) -> void:
 		g.cool = gd.reload * (_crew_k() if g.id == "turret" else 1.0)
 		var m := muzzle(g)
 		if fx:
-			fx.shoot(g.id, gd, m.origin, -m.basis.z * gd.v + _pv(m.origin), self)
+			var sg: float = gd.get("sig", 0.0) * (1.0 + 3.0 * g.get("heat", 0.0)) * (1.0 if g.hp > 50.0 else 4.0)
+			var dr := (-m.basis.z + m.basis.x * randfn(0.0, sg) + m.basis.y * randfn(0.0, sg)).normalized()
+			fx.shoot(g.id, gd, m.origin, dr * gd.v + _pv(m.origin), self)
+		var nb := int(Parts.val(g.id, g.g, "nb"))
+		if nb > 0:
+			g.kick = 1.0
+			g.last = g.get("shot", 0) % nb
+			g.shot = (g.last + 1) % nb
+			# ствол греется: короткие очереди точнее длинных
+			g.heat = minf(g.get("heat", 0.0) + gd.reload * 0.35 * minf(gd.cal / 20.0, 1.5) / nb * 100.0 / Parts.val(g.id, g.g, "bth"), 1.0)
 		var imp: float = gd.m * gd.v + gd.gas * (1.0 - 1.4 * gd.get("brake", 0.0))
 		if imp > 0.0 and g.id != "rockets":
 			var tt := 0.25 if g.id == "turret" else 0.03
@@ -1062,17 +1272,20 @@ func _take_round(q: float) -> bool:
 ## Положение и направление ствола (-Z).
 func muzzle(g: Dictionary) -> Transform3D:
 	var gd: Dictionary = g.gd
+	var o := Vector2.ZERO
+	if Parts.val(g.id, g.g, "nb") > 0.0:
+		o = Parts.barrel_at(g.id, g.g, g.get("shot", 0))
 	if g.id in ["turret", "auto"]:
 		var pt: Node3D = g.node.get_node("yaw/pitch")
 		var tr := pt.global_transform.orthonormalized()
-		return Transform3D(tr.basis, tr * Vector3(0, 0, -(gd.tip - (1.2 if g.id == "turret" else 0.3))))
+		return Transform3D(tr.basis, tr * Vector3(o.x, o.y, -(gd.tip - (1.2 if g.id == "turret" else 0.3))))
 	var bs: Basis = (global_basis * g.basis).orthonormalized()
-	return Transform3D(bs, to_global(g.pos) - bs.z * gd.tip)
+	return Transform3D(bs, to_global(g.pos) + bs * Vector3(o.x, o.y, -gd.tip))
 
 func _aim_turret(g: Dictionary, gd: Dictionary, dt: float) -> void:
 	var y: Node3D = g.node.get_node("yaw")
 	var pt: Node3D = y.get_node("pitch")
-	if not has_aim:
+	if not has_aim or g.hp < 30.0: # разбитый привод: башню заклинило
 		return
 	var piv := pt.global_position
 	var to := aim - piv
@@ -1096,21 +1309,36 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var com_g := global_transform * com
 		var v := prev_v + prev_w.cross(at - com_g) - state.get_contact_collider_velocity_at_position(i)
 		var hit := -v.dot(n)
-		if hit > 7.0:
+		if hit > 3.5:
 			var o = shape_owner_get_owner(shape_find_owner(state.get_contact_local_shape(i)))
 			if o and o.has_meta("part"):
-				hits.append([o.get_meta("part"), hit])
+				hits.append([o.get_meta("part"), hit, to_local(at), (n * global_basis).normalized()])
 
 func _handle_damage() -> void:
 	if hits.is_empty():
 		return
 	var gone := []
+	var top = null
 	for h in hits:
+		if top == null or h[1] > top[1]: top = h
+	if not god and dent_t <= 0.0 and top[1] > 4.0:
+		# энергия удара уходит в смятие металла
+		var soft: float = clampf(1.4 - Parts.armor_mm(top[0].id, top[0].g) / 90.0, 0.25, 1.4)
+		_dent(top[2], top[3], clampf((top[1] - 3.0) * 0.03, 0.02, 0.6) * soft, 0.55 + clampf(top[1] * 0.03, 0.0, 1.0))
+		if fx: fx.sparks(to_global(top[2]), global_basis * top[3], top[1] * 6.0)
+		dent_t = 0.1
+	for h in hits:
+		if h[1] < 7.0: continue
 		var reach := (h[1] as float) / 14.0
+		if h == top and h[0].alive:
+			if h[0].id == "wing" and h[1] < 30.0 and h[1] > 8.0 and _snap(h[0], 0): continue
+			h[0].hp = maxf(h[0].hp - (h[1] - 6.0) * 4.0, 5.0)
+			stale = true
 		for p in parts:
 			var d: float = (p.pos - h[0].pos).length()
 			if p.alive and d < reach and h[1] * (1.0 - 0.5 * d / reach) > Parts.T[p.id].brk * (1.0 if not p.id in ["armor", "wedge"] else clampf(0.8 + Parts.val(p.id, p.g, "arm") / 350.0, 0.7, 1.7)):
 				p.alive = false
+				p.burst = h[1] > Parts.T[p.id].brk * 2.2 and p == h[0]
 				gone.append(p)
 	hits.clear()
 	if god: 
@@ -1121,8 +1349,9 @@ func _handle_damage() -> void:
 
 func _remove(gone: Array, debris: bool) -> void:
 	var com_old := to_global(com)
+	var pieces := []
 	for p in gone:
-		_drop(p, debris)
+		if _take(p): pieces.append(p)
 	# всё, что потеряло связь с кабиной, отваливается
 	var design := {}
 	for p in parts:
@@ -1132,28 +1361,73 @@ func _remove(gone: Array, debris: bool) -> void:
 		ok[c] = true
 	for p in parts.duplicate():
 		if not ok.has(p.cell):
-			_drop(p, debris)
+			if _take(p): pieces.append(p)
+			p.loose = true
+	if debris and fx:
+		_break_up(pieces)
+	else:
+		for p in pieces: p.node.queue_free()
 	_rebuild()
 	if not parts.is_empty():
 		linear_velocity += angular_velocity.cross(to_global(com) - com_old)
 	else:
 		freeze = true
 
-func _drop(p: Dictionary, debris: bool) -> void:
+## Убирает деталь из машины и открывает рваный срез у соседей.
+func _take(p: Dictionary) -> bool:
 	p.alive = false
 	if not parts.has(p):
-		return
+		return false
 	parts.erase(p)
 	for q in p.cells:
 		by_cell.erase(q)
+	p.shape.disabled = true
 	p.shape.queue_free()
 	p.shape.remove_meta("part")
-	var at := to_global(p.pos)
-	if debris and fx:
-		fx.debris(p, _pv(at))
-		part_lost.emit(p.id)
-	else:
-		p.node.queue_free()
+	part_lost.emit(p.id)
+	return true
+
+## Соседние куски держатся вместе: машина разваливается на крупные обломки, а не на отдельные детали.
+func _break_up(ps: Array) -> void:
+	var at := {}
+	for p in ps:
+		if p.get("burst", false):
+			fx.shards(p, _pv(to_global(p.pos)))
+			continue
+		for q in p.cells: at[q] = p
+	var left := ps.filter(func(p): return not p.get("burst", false))
+	while not left.is_empty():
+		var grp := [left.pop_back()]
+		var i := 0
+		while i < grp.size():
+			var p: Dictionary = grp[i]
+			i += 1
+			if p.get("toss", false): continue
+			for q in p.cells:
+				for n in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
+					var o = at.get(q + n)
+					if o != null and left.has(o) and not o.get("toss", false) and (o.get("loose", false) and p.get("loose", false) or randf() < 0.55):
+						left.erase(o)
+						grp.append(o)
+		var cells := {}
+		for p in grp: cells[p.cell] = true
+		for p in grp: _tear(p, cells)
+		var v := linear_velocity
+		if grp[0].get("toss", false):
+			v += global_basis.y * randf_range(9, 14) + global_basis.x * randf_range(-2, 2)
+		fx.chunk(grp, self, v, angular_velocity)
+	var alive := {}
+	for p in parts: alive[p.cell] = true
+	for p in parts: _tear(p, alive)
+
+## Рваные края там, где раньше был сосед.
+func _tear(p: Dictionary, near: Dictionary) -> void:
+	var inn: Dictionary = inner.get(p.cell, {})
+	for o in inn.keys():
+		if near.has(o): continue
+		var poly: PackedVector3Array = inn[o]
+		inn.erase(o)
+		if fx: fx.torn(p.node, p.node.transform.affine_inverse(), poly, Vector3(p.cell) - Vector3(o))
 
 func set_lights(on: bool) -> void:
 	lights = on
@@ -1166,3 +1440,14 @@ func _process(dt: float) -> void:
 		for p in l:
 			if p.node.has_node("spin"):
 				p.node.get_node("spin").rotate_object_local(Vector3.BACK, p.get("spin", 0.0) * dt)
+	for g in guns: # откат ствола и вращающийся блок
+		if g.get("kick", 0.0) <= 0.0: continue
+		g.kick = maxf(g.kick - dt * (2.2 if g.id == "turret" else 12.0), 0.0)
+		var h = g.node.find_child("brl", true, false)
+		if h == null: continue
+		var spin: bool = Parts.val(g.id, g.g, "gat") > 0.0 and h.get_child_count() > 1
+		if spin:
+			h.rotation.z += dt * 22.0
+			h.position.z = 0.0
+		elif g.get("last", 0) < h.get_child_count():
+			h.get_child(g.last).position.z = g.kick * g.kick * g.gd.cal * 0.0032
