@@ -13,16 +13,179 @@ var targets: Array = []
 var killed := 0
 var fx
 var dynamic := Node3D.new()
+var time := 0.0
+var sea := 1            # 0 штиль, 1 волны, 2 шторм
+var wind_k := 1         # 0 нет, 1 слабый, 2 сильный
+var hostile := false    # мишени стреляют в ответ
+var hour := 0           # 0 день, 1 закат, 2 пасмурно, 3 ночь
+var daylight := 1.0
+var car
+var env: Environment
+var sky_mat: ShaderMaterial
+var sun: DirectionalLight3D
+var hmap: ImageTexture
+var water: MeshInstance3D
+var water_mat: ShaderMaterial
+var grass: MultiMeshInstance3D
+var grass_mat: ShaderMaterial
+var leaf_mat: ShaderMaterial
+var gust := FastNoiseLite.new()
+const SEA := [0.12, 0.7, 1.9]
+const WIND := [0.0, 4.0, 12.0]
+const HOURS := ["День", "Закат", "Пасмурно", "Ночь"]
 
 func _ready() -> void:
 	noise.seed = 11
 	noise.frequency = 0.0022
 	noise.fractal_octaves = 4
 	add_child(dynamic)
+	gust.frequency = 0.05
 	_sky()
 	_terrain()
 	_props()
+	_grass()
+	set_hour(0)
 	reset_targets()
+
+## Высота волны — та же формула, что в water.gdshader.
+func wave(x: float, z: float) -> float:
+	return SEA[sea] * (0.28 * sin(0.11 * x + 0.05 * z + 1.09 * time) + 0.18 * sin(-0.06 * x + 0.17 * z + 1.33 * time) + 0.08 * sin(0.27 * x - 0.14 * z + 1.73 * time) + 0.3 * sin(0.02 * x + 0.046 * z + 0.7 * time))
+
+## Ветер с порывами; у земли слабее.
+func wind(p: Vector3) -> Vector3:
+	if wind_k == 0:
+		return Vector3.ZERO
+	var w: float = WIND[wind_k]
+	var a := gust.get_noise_2d(time * 9.0 + p.x * 0.05, p.z * 0.05)
+	var b := gust.get_noise_2d(p.x * 0.05, time * 11.0 + p.z * 0.05 + 300.0)
+	var k := clampf(0.35 + p.y / 120.0, 0.35, 1.0)
+	return Vector3(w * (0.8 + a), w * b * 0.5 * k, w * (0.35 + b)) * k
+
+## Насколько грунт мягкий: 0 — бетон, 1 — рыхлый песок.
+func soft(p: Vector3, col) -> float:
+	if (col is Node and col.has_meta("hard")) or (absf(p.x) < RUN_HALF.x and absf(p.z) < RUN_HALF.y):
+		return 0.0
+	return 0.85 if p.y < 4.5 else 0.35
+
+func set_hour(h: int) -> void:
+	hour = h
+	#            верх неба            горизонт              солнце               высота, энергия, окружение, облака, звёзды
+	var d: Array = [
+		[Color(0.13, 0.3, 0.62), Color(0.66, 0.77, 0.87), Color(1, 0.94, 0.84), -46.0, 1.5, 0.5, 0.45, 0.0],
+		[Color(0.16, 0.2, 0.42), Color(0.82, 0.56, 0.42), Color(1, 0.72, 0.48), -13.0, 1.3, 0.42, 0.55, 0.0],
+		[Color(0.42, 0.47, 0.52), Color(0.62, 0.66, 0.69), Color(0.85, 0.88, 0.92), -55.0, 0.5, 0.75, 1.15, 0.0],
+		[Color(0.012, 0.022, 0.06), Color(0.06, 0.085, 0.15), Color(0.5, 0.62, 0.9), -38.0, 0.45, 0.13, 0.35, 0.8]][h]
+	sky_mat.set_shader_parameter("top", d[0])
+	sky_mat.set_shader_parameter("hor", d[1])
+	sky_mat.set_shader_parameter("sun_col", d[2] * (0.35 if h > 1 else 1.0))
+	sky_mat.set_shader_parameter("clouds", d[6])
+	sky_mat.set_shader_parameter("stars", d[7])
+	sun.rotation_degrees = Vector3(d[3], 35, 0)
+	sun.light_color = d[2]
+	sun.light_energy = d[4]
+	env.ambient_light_color = d[1].lerp(Color(0.6, 0.68, 0.8), [0.4, 0.75, 0.4, 0.0][h])
+	env.ambient_light_energy = d[5]
+	if h == 3:
+		env.ambient_light_color = Color(0.32, 0.42, 0.7)
+		env.ambient_light_energy = 0.3
+	env.fog_light_color = d[1].lerp(Color(0.55, 0.58, 0.66), 0.12 if h == 1 else 0.0)
+	env.fog_light_energy = 0.95 if h == 1 else 1.0
+	env.fog_density = [0.00028, 0.0002, 0.0009, 0.00028][h]
+	daylight = [1.0, 0.75, 0.75, 0.12][h]
+
+## Качество графики: 0 низкое, 1 среднее, 2 высокое.
+func set_quality(q: int) -> void:
+	grass.multimesh.visible_instance_count = [0, 4000, 14000][q]
+	sun.shadow_enabled = q > 0
+	sun.directional_shadow_max_distance = [40.0, 90.0, 220.0][q]
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q == 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	env.glow_enabled = q > 0
+	if RenderingServer.get_current_rendering_method() == "forward_plus": # тени в щелях и отражения — только на ПК
+		env.ssao_enabled = q == 2
+		env.ssr_enabled = q == 2
+	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	get_viewport().scaling_3d_scale = [0.7, 0.9, 1.0][q]
+
+func _process(_dt: float) -> void:
+	if not is_visible_in_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if not cam:
+		return
+	var e := cam.global_position
+	water.position = Vector3(snappedf(e.x, 4.0), 0, snappedf(e.z, 4.0))
+	water_mat.set_shader_parameter("t", time)
+	water_mat.set_shader_parameter("amp", SEA[sea])
+	for m in [grass_mat, leaf_mat]:
+		m.set_shader_parameter("t", time)
+		m.set_shader_parameter("wind", float(wind_k))
+	grass_mat.set_shader_parameter("eye", e)
+	grass.visible = e.y - height(e.x, e.z) < 40.0
+
+func _physics_process(dt: float) -> void:
+	time += dt
+	if hostile and is_instance_valid(car) and not car.parts.is_empty():
+		_enemies(dt)
+
+## Мишени наводятся с упреждением и стреляют; по воздушным целям бьют из автопушки.
+func _enemies(dt: float) -> void:
+	for b in targets:
+		var t = b.get_meta("target")
+		if t.dead or t.armor < 10.0:
+			continue
+		var from: Vector3 = b.global_position + Vector3.UP * (9.0 if t.ship else 2.6)
+		var to: Vector3 = car.global_transform * car.com
+		var dist := from.distance_to(to)
+		if dist > 900.0:
+			continue
+		var air: bool = to.y - height(to.x, to.z) > 12.0
+		var gd: Dictionary = t.aa if air else t.gun
+		var tm: float = dist / gd.v * (1.0 + 0.5 * gd.k * dist)
+		to += car.linear_velocity * tm + Vector3.UP * 4.9 * tm * tm
+		var dir := (to - from).normalized()
+		var tw: Node3D = b.get_node("tower")
+		tw.global_rotation.y = rotate_toward(tw.global_rotation.y, atan2(-dir.x, -dir.z), dt * 0.7)
+		t.cool -= dt
+		if t.cool > 0.0 or absf(angle_difference(tw.global_rotation.y, atan2(-dir.x, -dir.z))) > 0.05:
+			continue
+		var los := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, car.global_transform * car.com, 1, [b.get_rid()]))
+		if los:
+			t.cool = 0.5
+			continue
+		t.cool = randf_range(0.15, 0.3) if air else randf_range(6.0, 10.0)
+		if air and randf() < 0.06: t.cool = 4.0
+		var sp := 0.012 if air else 0.006
+		dir = (dir + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * sp).normalized()
+		fx.shoot("auto" if air else "turret", gd, from + dir * 5.0, dir * gd.v, b)
+
+func _grass() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 6:
+		var a := i * 2.4
+		var o := Vector3(cos(a), 0, sin(a)) * 0.13 * (i % 3)
+		var d := Vector3(cos(a * 1.7), 0, sin(a * 1.7))
+		var h := 0.35 + 0.2 * fmod(i * 0.37, 1.0)
+		st.add_vertex(o - d * 0.035)
+		st.add_vertex(o + d * 0.035)
+		st.add_vertex(o + Vector3(d.z, 0, d.x) * 0.12 + Vector3.UP * h)
+	grass_mat = ShaderMaterial.new()
+	grass_mat.shader = preload("res://grass.gdshader")
+	grass_mat.set_shader_parameter("hmap", hmap)
+	grass_mat.set_shader_parameter("noise", Parts.noise_tex(false))
+	st.set_material(grass_mat)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = st.commit()
+	mm.instance_count = 14000
+	var rng := RandomNumberGenerator.new()
+	for i in mm.instance_count:
+		mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.6, 1.3)), Vector3(rng.randf_range(-45, 45), 0, rng.randf_range(-45, 45))))
+	grass = MultiMeshInstance3D.new()
+	grass.multimesh = mm
+	grass.custom_aabb = AABB(Vector3(-3000, -100, -3000), Vector3(6000, 900, 6000))
+	grass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(grass)
 
 func _raw(x: float, z: float) -> float:
 	var d := Vector2(x, z).length()
@@ -58,35 +221,33 @@ func grip(p: Vector3, col) -> float:
 
 func _sky() -> void:
 	var we := WorldEnvironment.new()
-	var e := Environment.new()
+	env = Environment.new()
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.22, 0.42, 0.7)
-	sm.sky_horizon_color = Color(0.72, 0.79, 0.84)
-	sm.ground_horizon_color = Color(0.72, 0.79, 0.84)
-	sm.ground_bottom_color = Color(0.5, 0.6, 0.66)
-	sky.sky_material = sm
-	e.background_mode = Environment.BG_SKY
-	e.sky = sky
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.72, 0.78, 0.85)
-	e.ambient_light_energy = 0.42
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	e.tonemap_exposure = 0.72
-	e.tonemap_white = 2.0
-	e.fog_enabled = true
-	e.fog_light_color = Color(0.7, 0.78, 0.84)
-	e.fog_density = 0.00022
-	e.fog_sky_affect = 0.0
-	we.environment = e
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = preload("res://sky.gdshader")
+	sky_mat.set_shader_parameter("noise", Parts.noise_tex(false))
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_white = 5.0
+	env.tonemap_exposure = 1.0
+	env.fog_enabled = true
+	env.fog_sky_affect = 0.0
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.03
+	env.glow_hdr_threshold = 1.2
+	env.ssao_radius = 1.2
+	env.ssao_intensity = 2.5
+	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-48, 35, 0)
-	sun.light_color = Color(1, 0.95, 0.86)
-	sun.light_energy = 0.9
+	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 140.0
+	sun.shadow_bias = 0.05
+	sun.shadow_blur = 1.3
 	add_child(sun)
 
 func _terrain() -> void:
@@ -97,32 +258,23 @@ func _terrain() -> void:
 		for x in N:
 			hs[z * N + x] = _raw((x - half) * CELL, (z - half) * CELL)
 	var g := func(x: int, z: int) -> float: return hs[clampi(z, 0, N - 1) * N + clampi(x, 0, N - 1)]
-	var tex := NoiseTexture2D.new()
-	tex.seamless = true
-	tex.generate_mipmaps = true
-	tex.width = 256
-	tex.height = 256
-	var tn := FastNoiseLite.new()
-	tn.frequency = 0.04
-	tn.fractal_octaves = 5
-	tex.noise = tn
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.62, 0.62, 0.62))
-	ramp.set_color(1, Color(1.15, 1.15, 1.15))
-	tex.color_ramp = ramp
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.vertex_color_is_srgb = true
-	m.albedo_texture = tex
-	m.uv1_scale = Vector3(0.12, 0.12, 0.12)
-	m.roughness = 1.0
-	m.metallic_specular = 0.1
+	var im := Image.create_from_data(N, N, false, Image.FORMAT_RF, hs.to_byte_array())
+	# тексель должен совпасть с узлом сетки: растягиваем карту на 4096 м
+	var im2 := Image.create_empty(256, 256, false, Image.FORMAT_RF)
+	for z in 256:
+		for x in 256:
+			im2.set_pixel(x, z, Color((im.get_pixel(x, z).r + im.get_pixel(x + 1, z).r + im.get_pixel(x, z + 1).r + im.get_pixel(x + 1, z + 1).r) * 0.25, 0, 0))
+	im2.convert(Image.FORMAT_RH)
+	hmap = ImageTexture.create_from_image(im2)
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://terrain.gdshader")
+	m.set_shader_parameter("noise", Parts.noise_tex(false))
+	m.set_shader_parameter("nrm", Parts.noise_tex(true))
 	const CH := 32
 	for cz in range(0, N - 1, CH):
 		for cx in range(0, N - 1, CH):
 			var v := PackedVector3Array()
 			var nn := PackedVector3Array()
-			var cc := PackedColorArray()
 			var uv := PackedVector2Array()
 			var ix := PackedInt32Array()
 			for j in CH + 1:
@@ -134,11 +286,6 @@ func _terrain() -> void:
 					uv.append(Vector2(v[-1].x, v[-1].z))
 					var n := Vector3(g.call(x - 1, z) - g.call(x + 1, z), 2.0 * CELL, g.call(x, z - 1) - g.call(x, z + 1)).normalized()
 					nn.append(n)
-					var c := Color(0.36, 0.43, 0.22).lerp(Color(0.44, 0.42, 0.26), clampf(noise.get_noise_2d(x * 60.0, z * 60.0) + 0.5, 0, 1))
-					c = c.lerp(Color(0.45, 0.43, 0.4), smoothstep(0.93, 0.82, n.y))
-					c = c.lerp(Color(0.76, 0.69, 0.5), smoothstep(5.5, 2.5, h))
-					c = c.lerp(Color(0.05, 0.16, 0.22), smoothstep(-1.0, -9.0, h))
-					cc.append(c)
 			for j in CH:
 				for i in CH:
 					var a := j * (CH + 1) + i
@@ -147,7 +294,6 @@ func _terrain() -> void:
 			arr.resize(Mesh.ARRAY_MAX)
 			arr[Mesh.ARRAY_VERTEX] = v
 			arr[Mesh.ARRAY_NORMAL] = nn
-			arr[Mesh.ARRAY_COLOR] = cc
 			arr[Mesh.ARRAY_TEX_UV] = uv
 			arr[Mesh.ARRAY_INDEX] = ix
 			var am := ArrayMesh.new()
@@ -175,33 +321,40 @@ func _terrain() -> void:
 	var sp := PlaneMesh.new()
 	sp.size = Vector2(24000, 24000)
 	var sbm := StandardMaterial3D.new()
-	sbm.albedo_color = Color(0.05, 0.16, 0.22)
+	sbm.albedo_color = Color(0.012, 0.05, 0.07)
 	sbm.metallic_specular = 0.0
 	sp.material = sbm
 	sb.mesh = sp
 	sb.position.y = -28.2
 	add_child(sb)
-	# море
-	var w := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(24000, 24000)
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color(0.07, 0.24, 0.32, 0.93)
-	wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wm.roughness = 0.12
-	wm.metallic_specular = 0.7
-	var wn := NoiseTexture2D.new()
-	wn.seamless = true
-	wn.as_normal_map = true
-	wn.bump_strength = 3.0
-	wn.noise = tn
-	wm.normal_enabled = true
-	wm.normal_scale = 0.35
-	wm.normal_texture = wn
-	wm.uv1_scale = Vector3(1200, 1200, 1)
-	pm.material = wm
-	w.mesh = pm
-	add_child(w)
+	# море: сетка мелкая у камеры и крупная вдали
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SG := 72
+	const RG := 62
+	st.set_normal(Vector3.UP)
+	for i in RG:
+		var rad := 2.0 * (pow(1.152, i) - 1.0) * 1.2 + i * 1.5
+		for k in SG:
+			var a := TAU * k / SG
+			st.add_vertex(Vector3(cos(a) * rad, 0, sin(a) * rad))
+	for i in RG - 1:
+		for k in SG:
+			var a := i * SG + k
+			var b := i * SG + (k + 1) % SG
+			for v in [a, a + SG, b, b, a + SG, b + SG]:
+				st.add_index(v)
+	water_mat = ShaderMaterial.new()
+	water_mat.shader = preload("res://water.gdshader")
+	water_mat.set_shader_parameter("hmap", hmap)
+	water_mat.set_shader_parameter("nrm", Parts.noise_tex(true))
+	water_mat.set_shader_parameter("noise", Parts.noise_tex(false))
+	st.set_material(water_mat)
+	water = MeshInstance3D.new()
+	water.mesh = st.commit()
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water.custom_aabb = AABB(Vector3(-15000, -5, -15000), Vector3(30000, 10, 30000))
+	add_child(water)
 
 func box(size: Vector3, pos: Vector3, col: Color, rot := Vector3.ZERO, solid := true) -> Node3D:
 	var mi := MeshInstance3D.new()
@@ -210,6 +363,13 @@ func box(size: Vector3, pos: Vector3, col: Color, rot := Vector3.ZERO, solid := 
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = 0.9
+	m.albedo_texture = Parts.noise_tex(false)
+	m.albedo_color = Color(col.r * 1.7, col.g * 1.7, col.b * 1.7)
+	m.normal_enabled = true
+	m.normal_texture = Parts.noise_tex(true)
+	m.normal_scale = 0.4
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * 0.23
 	bm.material = m
 	mi.mesh = bm
 	var root: Node3D = mi
@@ -282,25 +442,36 @@ func _props() -> void:
 		tb.add_child(cs)
 	add_child(tb)
 
+## Ель: ствол и пять ярусов рваных лап.
 func _tree() -> ArrayMesh:
-	var am := ArrayMesh.new()
-	var defs := [[0.12, 0.25, 3.0, 1.5, Color(0.28, 0.2, 0.13)], [0.0, 2.2, 3.6, 3.6, Color(0.15, 0.25, 0.13)], [0.0, 1.6, 3.2, 5.6, Color(0.18, 0.29, 0.15)]]
-	for d in defs:
-		var c := CylinderMesh.new()
-		c.top_radius = d[0]
-		c.bottom_radius = d[1]
-		c.height = d[2]
-		c.radial_segments = 7
-		c.rings = 0
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st.append_from(c, 0, Transform3D(Basis.IDENTITY, Vector3(0, d[3], 0)))
-		st.commit(am)
-		var m := StandardMaterial3D.new()
-		m.albedo_color = d[4]
-		m.roughness = 1.0
-		am.surface_set_material(am.get_surface_count() - 1, m)
-	return am
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_color(Color(0.16, 0.11, 0.07))
+	for i in 6:
+		var a := TAU * i / 6.0
+		var b := TAU * (i + 1) / 6.0
+		for v in [Vector3(cos(a) * 0.25, 0, sin(a) * 0.25), Vector3(0, 7, 0), Vector3(cos(b) * 0.25, 0, sin(b) * 0.25)]:
+			st.set_normal(Vector3(v.x, 0.1, v.z).normalized())
+			st.add_vertex(v)
+	for l in 6:
+		var y := 1.3 + l * 1.05
+		var rad := 2.3 * (1.0 - l * 0.15)
+		for i in 14:
+			var a := TAU * i / 14.0 + l
+			var b := TAU * (i + 1) / 14.0 + l
+			var ra := rad * (1.0 if i % 2 == 0 else 0.68)
+			var rb := rad * (0.68 if i % 2 == 0 else 1.0)
+			var va := Vector3(cos(a) * ra, y - (0.35 if i % 2 == 0 else 0.0), sin(a) * ra)
+			var vb := Vector3(cos(b) * rb, y - (0.0 if i % 2 == 0 else 0.35), sin(b) * rb)
+			for q in [[Vector3(0, y + 1.9, 0), Color(0.035, 0.06, 0.025)], [vb, Color(0.085, 0.135, 0.05)], [va, Color(0.085, 0.135, 0.05)]]:
+				st.set_color(q[1])
+				st.set_normal((Vector3(q[0].x, 0.9, q[0].z)).normalized())
+				st.add_vertex(q[0])
+	leaf_mat = ShaderMaterial.new()
+	leaf_mat.shader = preload("res://foliage.gdshader")
+	leaf_mat.set_shader_parameter("noise", Parts.noise_tex(false))
+	st.set_material(leaf_mat)
+	return st.commit()
 
 func reset_targets() -> void:
 	for c in dynamic.get_children():
@@ -341,7 +512,7 @@ func reset_targets() -> void:
 func _target(p: Vector3, armor: float, hp: float, yaw: float, ship := false) -> void:
 	var b := StaticBody3D.new()
 	b.collision_layer = 5
-	b.set_meta("target", {armor = armor, hp = hp, dead = false})
+	b.set_meta("target", {armor = armor, hp = hp, dead = false, ship = ship, cool = randf_range(2.0, 7.0), gun = Parts.gun("turret", {cal = clampf(45.0 + armor * 0.22, 45, 125)}), aa = Parts.gun("auto", {cal = 23})})
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.6, 0.24, 0.16).lerp(Color(0.25, 0.22, 0.24), clampf(armor / 380.0, 0, 1))
 	m.roughness = 0.8
@@ -351,14 +522,15 @@ func _target(p: Vector3, armor: float, hp: float, yaw: float, ship := false) -> 
 		bl = [[Vector3(2.2, 1.0, 5.0), Vector3(0, 0.9, 0)], [Vector3(2.2, 1.0, 1.5), Vector3(0, 1.9, -1.6)]]
 	if ship:
 		bl = [[Vector3(8, 4, 34), Vector3(0, 1, 0)], [Vector3(6, 5, 9), Vector3(0, 5.5, 4)], [Vector3(1, 7, 1), Vector3(0, 10, 4)]]
+	var tower := Node3D.new()
+	tower.name = "tower"
+	b.add_child(tower)
 	for d in bl:
 		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = d[0]
-		bm.material = m
-		mi.mesh = bm
+		mi.mesh = Parts._bevel(d[0])
+		mi.material_override = m
 		mi.position = d[1]
-		b.add_child(mi)
+		(tower if bl.find(d) > 0 and armor > 10.0 and not ship else b).add_child(mi)
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = d[0]

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Проверка физики без графики: godot --headless --path . --script res://tools/selftest.gd
-## Можно запускать частями: ... -- ground apc boat plane heli crash
+## Можно запускать частями: ... -- ground apc boat plane heli crash inside
 const Parts := preload("res://parts.gd")
 var world
 var fx
@@ -16,6 +16,7 @@ func start(design, spot: int, off := 1.2):
 	v.world = world
 	v.fx = fx
 	root.add_child(v)
+	v.note.connect(func(t): print("   note: ", t))
 	v.setup(design)
 	var s = world.spawn(spot)
 	v.global_transform = Transform3D(Basis(Vector3.UP, s[1]), s[0] + Vector3.UP * off)
@@ -41,6 +42,8 @@ func _run() -> void:
 	fx.world = world
 	world.fx = fx
 	root.add_child(world)
+	world.wind_k = 0
+	world.sea = 0
 	root.add_child(fx)
 	fx.message.connect(func(t): print("   msg: ", t))
 	await physics_frame
@@ -54,13 +57,13 @@ func _run() -> void:
 		var occ := {}
 		var over := 0
 		for c in d:
-			for q in Parts.cells(d[c][0], c):
+			for q in Parts.cells(d[c][0], c, d[c][2] if d[c].size() > 2 else {}):
 				if occ.has(q): over += 1
 				occ[q] = 1
 		start(d, 0)
 		check(n + ": сборка", over == 0 and v.parts.size() == d.size(), "деталей %d/%d наложений %d масса %.1f т тип %s cm %s" % [v.parts.size(), d.size(), over, v.mass / 1000, v.kind, v.com])
 	var only := OS.get_cmdline_user_args()
-	for t in ["ground", "apc", "boat", "plane", "heli", "crash"]:
+	for t in ["ground", "apc", "boat", "plane", "heli", "crash", "inside"]:
 		if only.is_empty() or t in only:
 			await call("_t_" + t)
 	print("ОШИБОК: ", fails)
@@ -71,7 +74,7 @@ func _t_ground() -> void:
 	start(Parts.template("Танк"), 0)
 	await wait(3)
 	var p0: Vector3 = v.global_position
-	check("стоит", v.linear_velocity.length() < 0.05 and v.on_ground and v.parts.size() == 36, [v.linear_velocity.length(), v.global_position.y - 8, v.parts.size()])
+	check("стоит", v.linear_velocity.length() < 0.05 and v.on_ground and v.parts.size() == 38, [v.linear_velocity.length(), v.global_position.y - 8, v.parts.size()])
 	v.in_y = 1
 	await wait(16, 4)
 	check("разгон", v.speed * 3.6 > 35 and v.speed * 3.6 < 75, v.speed * 3.6)
@@ -200,3 +203,85 @@ func _t_crash() -> void:
 	v.prev_v = v.linear_velocity
 	await wait(3)
 	check("разрушение при ударе", v.parts.size() < 15, v.parts.size())
+
+func _t_inside() -> void:
+	print("== Настройки и внутренности")
+	for id in Parts.T: # крайние значения всех настроек не должны ломать деталь
+		for side in [2, 3]:
+			var g := {}
+			for p in Parts.params(id):
+				g[p[0]] = p[side] if not p[2] is Array else (0 if side == 2 else p[2].size() - 1)
+			var m := Parts.mass(id, g)
+			var n = Parts.visual(id, Vector3i(1, 0, 0), g)
+			if not (m > 0.0 and m < 60000.0) or Parts.shape(id, g) == null: check("деталь " + id, false, [g, m])
+			n.free()
+	check("крайние настройки всех деталей", true)
+	var d := Parts.template("Танк")
+	for c in d:
+		if d[c][0] == "diesel": d[c] = ["diesel", 0, {pw = 1500, turbo = 100}]
+	start(d, 0)
+	await wait(1)
+	var f0: float = v.fuel
+	v.in_y = 1
+	await wait(20, 5)
+	check("мощный мотор быстрее", v.speed * 3.6 > 55, [v.speed * 3.6, v.mass])
+	check("топливо расходуется", v.fuel < f0 - 3.0, [f0, v.fuel])
+	v.temp = 60.0
+	await wait(30)
+	check("наддув греет мотор", v.temp > 90, v.temp)
+	start(Parts.template("Танк"), 0)
+	await wait(1)
+	for w in v.parts:
+		if w.mod == "fuel": w.amt = 0.0
+		if w.id == "diesel": w.tank = 0.1
+	v.in_y = 1
+	await wait(8)
+	check("без топлива не едет", v.speed < 3.0, v.speed)
+	start(Parts.template("Танк"), 0)
+	await wait(1)
+	var gd := Parts.gun("turret", {})
+	v.take_hit(v.global_position + Vector3(0, 0.3, -3.4), Vector3(0, 0, 1) * 900, gd, 40.0, Vector3(0, 0, -1))
+	await wait(0.2)
+	check("слабый снаряд не пробил", v.parts.all(func(p): return p.hp > 80.0))
+	for i in 6: v.take_hit(v.global_position + Vector3(2.6, 0.2, 2), Vector3(-1, 0, 0) * 900, gd, 450.0, Vector3(1, 0, 0))
+	await wait(1)
+	check("сильный пробил борт", v.parts.any(func(p): return p.hp < 80.0) or v.parts.size() < 38, v.parts.size())
+	d = Parts.template("Реактивный")
+	for c in d:
+		if d[c][0] == "wing": d[c] = ["wing", 0, {thk = 5, swp = 0}]
+	start(d, 4)
+	v.linear_velocity = Vector3(0, 0, -260)
+	v.prev_v = v.linear_velocity
+	v.assist = false
+	v.in_y = -1
+	await wait(3)
+	check("тонкое крыло ломается от перегрузки", v.parts.size() < d.size(), v.parts.size())
+	print("== Ветер, волны, ответный огонь")
+	world.wind_k = 2
+	world.sea = 1
+	start(Parts.template("Самолёт"), 4)
+	await wait(12, 4)
+	check("полёт в сильный ветер", v.global_basis.y.y > 0.7 and v.global_position.y > 380, v.global_position)
+	start(Parts.template("Катер"), 3)
+	var lo := 9.0
+	var hi := -9.0
+	await wait(3)
+	for i in 900:
+		await physics_frame
+		lo = minf(lo, v.global_position.y)
+		hi = maxf(hi, v.global_position.y)
+	check("качает на волнах", hi - lo > 0.15 and v.global_basis.y.y > 0.85, hi - lo)
+	world.wind_k = 0
+	world.reset_targets()
+	world.hostile = true
+	start(Parts.template("Танк"), 1)
+	v.global_position = Vector3(160, 9.0, 110)
+	world.car = v
+	var hp0: float = 100.0 * v.parts.size()
+	for i in 24:
+		await wait(1)
+		if v.parts.is_empty(): break
+	var hp := 0.0
+	for p in v.parts: hp += p.hp
+	check("мишени стреляют и попадают", hp < hp0, [hp0, hp, v.parts.size()])
+	world.hostile = false

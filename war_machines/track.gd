@@ -16,7 +16,7 @@ func setup(px: float, py: float, wheels: Array) -> void:
 	z0 = wheels[0].get_parent().position.z
 	z1 = wheels[-1].get_parent().position.z
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.6, 0.07, STEP * 0.86)
+	bm.size = Vector3(float(wheels[0].get_meta("w")), 0.07, STEP * 0.86)
 	bm.material = preload("res://parts.gd").mat("dark")
 	multimesh = MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -27,7 +27,7 @@ func setup(px: float, py: float, wheels: Array) -> void:
 func refresh() -> void:
 	var pts: Array[Vector2] = [] # (z, y) по контуру
 	for h in hubs:
-		pts.append(Vector2(h.get_parent().position.z, h.position.y - 0.43))
+		pts.append(Vector2(h.get_parent().position.z, h.position.y - float(h.get_meta("r"))))
 	var rear := Vector2(z1 + 0.3, 0.1)
 	var front := Vector2(z0 - 0.3, 0.1)
 	for a in [-50, -10, 30, 60, 90]:

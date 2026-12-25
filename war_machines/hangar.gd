@@ -9,6 +9,25 @@ const LIM_Y := 7
 const LIM_Z := 10
 
 signal test_requested(spot)
+signal settings_changed
+
+## Общие настройки игры (меню «Мир и графика»).
+var opts := {q = 1, hour = 0, wind = 1, sea = 1, hostile = 0, god = 0}
+const OPTS := [["q", "Графика", ["Низкая", "Средняя", "Высокая"]], ["hour", "Время", ["День", "Закат", "Пасмурно", "Ночь"]], ["wind", "Ветер", ["Штиль", "Слабый", "Сильный"]], ["sea", "Море", ["Спокойное", "Волны", "Шторм"]], ["hostile", "Мишени стреляют в ответ", ["Нет", "Да"]], ["god", "Бесконечные ресурсы, без поломок", ["Нет", "Да"]]]
+var body := {}              # окраска всей машины
+var tune := false           # режим настройки детали
+var sel = null              # выбранная клетка
+var last_cfg := {}          # новая деталь наследует последние настройки своего типа
+var xray := false
+var panel: PanelContainer
+var bar: VBoxContainer
+var pbox: VBoxContainer
+var btn_tune: Button
+var btn_xray: Button
+var opt_menu: MenuButton
+var sel_mark: MeshInstance3D
+var push_t := 0.0
+var dirty := false
 
 var design := {}
 var occ := {}
@@ -19,7 +38,6 @@ var tool_id := "armor"
 var erase := false
 var sym := true
 var rot := 0
-var paint := 0
 var cat := 0
 var cam: Camera3D
 var yaw := 0.7
@@ -42,7 +60,6 @@ var icons := {}
 var btn_erase: Button
 var btn_sym: Button
 var btn_rot: Button
-var btn_paint: Button
 var spot_opt: OptionButton
 var drag := false
 var press_at := Vector2.ZERO
@@ -59,13 +76,18 @@ func _ready() -> void:
 	add_child(cam)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, 40, 0)
-	sun.light_energy = 0.9
+	sun.light_energy = 1.7
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
 	add_child(sun)
 	_floor()
 	com_mark = _mark(Color(1, 0.85, 0.1))
 	lift_mark = _mark(Color(0.2, 0.65, 1))
+	sel_mark = MeshInstance3D.new()
+	sel_mark.mesh = BoxMesh.new()
+	sel_mark.material_override = _flat(Color(0.3, 0.9, 1.0, 0.22))
+	sel_mark.visible = false
+	add_child(sel_mark)
 	_make_icons()
 	_build_ui()
 	if not load_slot("auto"):
@@ -75,10 +97,17 @@ func _ready() -> void:
 func _floor() -> void:
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(LIM_X * 2 + 1, LIM_Z * 2 + 1)
+	pm.size = Vector2(110, 110)
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.2, 0.21, 0.2)
-	m.roughness = 0.9
+	m.albedo_color = Color(0.34, 0.34, 0.33)
+	m.albedo_texture = Parts.noise_tex(false)
+	m.roughness = 0.75
+	m.metallic_specular = 0.2
+	m.normal_enabled = true
+	m.normal_texture = Parts.noise_tex(true)
+	m.normal_scale = 0.12
+	m.uv1_scale = Vector3(14, 14, 1)
+	_room()
 	pm.material = m
 	mi.mesh = pm
 	mi.position.y = -0.52
@@ -92,7 +121,7 @@ func _floor() -> void:
 		im.surface_add_vertex(Vector3(-LIM_X - 0.5, -0.5, z - 0.5))
 		im.surface_add_vertex(Vector3(LIM_X + 0.5, -0.5, z - 0.5))
 	im.surface_end()
-	var lm := _flat(Color(0.55, 0.6, 0.62))
+	var lm := _flat(Color(0.7, 0.75, 0.78, 0.28))
 	var g := MeshInstance3D.new()
 	g.mesh = im
 	g.material_override = lm
@@ -112,6 +141,43 @@ func _floor() -> void:
 	lb.rotation_degrees = Vector3(-90, 0, 0)
 	lb.position = Vector3(0, -0.47, -LIM_Z - 3.0)
 	add_child(lb)
+
+## Стены ангара видны только изнутри.
+func _room() -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(110, 34, 110)
+	bm.flip_faces = true
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.3, 0.33, 0.34)
+	m.albedo_texture = Parts.noise_tex(false)
+	m.uv1_scale = Vector3(6, 6, 6)
+	m.roughness = 0.8
+	bm.material = m
+	mi.mesh = bm
+	mi.position.y = 16.4
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	for i in range(-3, 4): # рёбра стен и лампы
+		for s in [-1, 1]:
+			for ax in 2:
+				var rb := MeshInstance3D.new()
+				rb.mesh = Parts._bevel(Vector3(1.0, 34, 1.4))
+				rb.material_override = Parts.mat("dark")
+				rb.position = Vector3(i * 15, 16.4, s * 54.5) if ax == 0 else Vector3(s * 54.5, 16.4, i * 15)
+				if ax == 1: rb.rotation.y = PI / 2
+				rb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(rb)
+		if absi(i) < 3:
+			var lp := MeshInstance3D.new()
+			var lb := BoxMesh.new()
+			lb.size = Vector3(1.2, 0.3, 60)
+			lp.mesh = lb
+			var e := _flat(Color(2.2, 2.2, 2.0))
+			lp.material_override = e
+			lp.position = Vector3(i * 16, 31, 0)
+			lp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(lp)
 
 func _flat(c: Color, over := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -155,7 +221,7 @@ func _make_icons() -> void:
 		vp.add_child(l2)
 		var c := Camera3D.new()
 		c.projection = Camera3D.PROJECTION_ORTHOGONAL
-		c.size = {"wing": 3.4, "turret": 5.2, "rotor": 6.0, "prop": 3.0, "fin": 2.5, "stab": 2.2, "auto": 2.4, "tail": 2.2}.get(id, 1.65)
+		c.size = {"lamp": 0.7, "wing": 3.4, "turret": 5.8, "rotor": 6.0, "prop": 3.0, "fin": 2.5, "stab": 2.2, "auto": 2.4, "tail": 2.2}.get(id, 1.65)
 		var ce := Parts.center(id, Vector3i.ZERO)
 		if id == "turret":
 			ce.z = -1.3
@@ -177,7 +243,7 @@ func _button(t: String, cb: Callable, w := 0.0) -> Button:
 	b.text = t
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(w, 46)
-	b.add_theme_font_size_override("font_size", 17)
+	b.add_theme_font_size_override("font_size", 15)
 	b.add_theme_stylebox_override("normal", _style(Color(0.13, 0.16, 0.15, 0.92)))
 	b.add_theme_stylebox_override("hover", _style(Color(0.2, 0.25, 0.22, 0.95)))
 	b.add_theme_stylebox_override("pressed", _style(Color(0.45, 0.5, 0.2, 0.95)))
@@ -189,7 +255,7 @@ func _menu(t: String, items: Array, cb: Callable) -> MenuButton:
 	m.text = t
 	m.flat = false
 	m.custom_minimum_size = Vector2(0, 46)
-	m.add_theme_font_size_override("font_size", 17)
+	m.add_theme_font_size_override("font_size", 15)
 	m.add_theme_stylebox_override("normal", _style(Color(0.13, 0.16, 0.15, 0.92)))
 	m.add_theme_stylebox_override("hover", _style(Color(0.2, 0.25, 0.22, 0.95)))
 	var p := m.get_popup()
@@ -212,38 +278,45 @@ func _build_ui() -> void:
 	top.add_theme_constant_override("separation", 7)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(top)
-	top.add_child(_menu("Чертежи", Parts.TEMPLATES, func(i): _push(); design = Parts.template(Parts.TEMPLATES[i]); refresh()))
+	top.add_child(_menu("Чертежи", Parts.TEMPLATES, func(i): _push(); body = {}; sel = null; design = Parts.template(Parts.TEMPLATES[i]); refresh()))
 	var sl := []
 	for i in 5: sl.append("Сохранить в ячейку %d" % (i + 1))
 	for i in 5: sl.append("Загрузить ячейку %d" % (i + 1))
 	top.add_child(_menu("Мои машины", sl, _slot))
-	btn_erase = _button("Удалять", func(): erase = not erase; _sync(), 96)
+	btn_tune = _button("Настроить", func(): tune = not tune; erase = false; sel = null; _show_panel(); _sync(), 96)
+	btn_tune.toggle_mode = true
+	top.add_child(btn_tune)
+	btn_erase = _button("Удалять", func(): erase = not erase; tune = false; sel = null; _show_panel(); _sync(), 84)
 	btn_erase.toggle_mode = true
 	btn_erase.tooltip_text = "Клавиша X или правая кнопка мыши"
 	top.add_child(btn_erase)
-	btn_rot = _button("Поворот", func(): rot += 1; _sync(), 118)
+	btn_rot = _button("Поворот", func(): rot += 1; _sync(), 104)
 	top.add_child(btn_rot)
-	btn_sym = _button("Зеркало", func(): sym = not sym; _sync(), 96)
+	btn_sym = _button("Зеркало", func(): sym = not sym; _sync(), 84)
 	btn_sym.toggle_mode = true
 	top.add_child(btn_sym)
-	btn_paint = _button("", func(): paint = (paint + 1) % Parts.PAINTS.size(); Parts.set_paint(paint); _sync(); save_slot("auto"), 130)
-	top.add_child(btn_paint)
+	btn_xray = _button("Рентген", func(): xray = not xray; _sync(); _apply_xray(), 80)
+	btn_xray.toggle_mode = true
+	top.add_child(btn_xray)
 	top.add_child(_button("Отмена", _undo))
-	top.add_child(_button("Очистить", func(): _push(); design = {Vector3i(0, 1, 0): ["cockpit", 0]}; refresh()))
+	top.add_child(_button("Очистить", func(): _push(); sel = null; design = {Vector3i(0, 1, 0): ["cockpit", 0]}; refresh()))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(sp)
+	opt_menu = _menu("Мир и графика", OPTS.map(func(o): return o[1]), _set_opt)
+	opt_menu.get_popup().hide_on_item_selection = false
+	top.add_child(opt_menu)
 	spot_opt = OptionButton.new()
 	spot_opt.focus_mode = Control.FOCUS_NONE
-	spot_opt.custom_minimum_size = Vector2(120, 46)
-	spot_opt.add_theme_font_size_override("font_size", 17)
+	spot_opt.custom_minimum_size = Vector2(110, 46)
+	spot_opt.add_theme_font_size_override("font_size", 15)
 	spot_opt.get_popup().add_theme_font_size_override("font_size", 20)
 	spot_opt.get_popup().add_theme_constant_override("v_separation", 14)
 	for s in ["Старт: авто"] + Array(preload("res://world.gd").SPAWNS):
 		spot_opt.add_item(s)
 	top.add_child(spot_opt)
-	var go := _button("ИСПЫТАТЬ", _go, 130)
+	var go := _button("ИСПЫТАТЬ", _go, 104)
 	go.add_theme_stylebox_override("normal", _style(Color(0.72, 0.36, 0.08, 0.98)))
 	go.add_theme_stylebox_override("hover", _style(Color(0.85, 0.45, 0.12, 1)))
 	top.add_child(go)
@@ -265,6 +338,23 @@ func _build_ui() -> void:
 	warn.custom_minimum_size.x = 250
 	left.add_child(warn)
 
+	panel = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _style(Color(0.06, 0.08, 0.08, 0.9)))
+	ui.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	panel.offset_left = -372
+	panel.offset_right = -10
+	panel.offset_top = 66
+	panel.offset_bottom = -12
+	var ps := ScrollContainer.new()
+	ps.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(ps)
+	pbox = VBoxContainer.new()
+	pbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pbox.add_theme_constant_override("separation", 5)
+	ps.add_child(pbox)
+	panel.visible = false
+
 	var bot := VBoxContainer.new()
 	bot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 8)
 	bot.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -275,9 +365,12 @@ func _build_ui() -> void:
 	info.add_theme_constant_override("outline_size", 6)
 	info.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	bot.add_child(info)
+	bar = VBoxContainer.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bot.add_child(bar)
 	var tb := HBoxContainer.new()
 	tb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bot.add_child(tb)
+	bar.add_child(tb)
 	for i in Parts.CATS.size():
 		var b := _button(Parts.CATS[i], func(): _set_cat(i), 120)
 		b.toggle_mode = true
@@ -287,7 +380,7 @@ func _build_ui() -> void:
 	var sc := ScrollContainer.new()
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.custom_minimum_size.y = 118
-	bot.add_child(sc)
+	bar.add_child(sc)
 	part_box = HBoxContainer.new()
 	sc.add_child(part_box)
 	_set_cat(0)
@@ -301,7 +394,7 @@ func _set_cat(c: int) -> void:
 		var d: Dictionary = Parts.T[id]
 		if d.cat != c:
 			continue
-		var b := _button(d.name, func(): tool_id = id; erase = false; rot = 0; _sync(), 126)
+		var b := _button(d.name, func(): tool_id = id; erase = false; tune = false; sel = null; _show_panel(); rot = 0; _sync(), 126)
 		b.toggle_mode = true
 		b.icon = icons[id]
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -319,13 +412,16 @@ func _sync() -> void:
 	btn_sym.set_pressed_no_signal(sym)
 	btn_rot.text = "Поворот %d°" % ((rot % 4) * 90) + (" ⇅" if rot >= 4 else "")
 	btn_rot.disabled = not Parts.T[tool_id].has("rots")
-	btn_paint.text = "Цвет: " + Parts.PAINTS[paint][0]
+	btn_tune.set_pressed_no_signal(tune)
+	btn_xray.set_pressed_no_signal(xray)
+	for i in OPTS.size():
+		opt_menu.get_popup().set_item_text(i, "%s:  %s" % [OPTS[i][1], OPTS[i][2][opts[OPTS[i][0]]]])
 	for i in tabs.size():
 		tabs[i].set_pressed_no_signal(i == cat)
 	for id in part_btns:
-		part_btns[id].set_pressed_no_signal(id == tool_id and not erase)
+		part_btns[id].set_pressed_no_signal(id == tool_id and not erase and not tune)
 	var d: Dictionary = Parts.T[tool_id]
-	info.text = "Режим удаления: нажми на деталь" if erase else "%s — %d кг. %s" % [d.name, d.mass, d.info]
+	info.text = "Режим удаления: нажми на деталь" if erase else ("Нажми на любую деталь, чтобы изменить её" if tune else "%s — %d кг. %s" % [d.name, Parts.mass(tool_id, last_cfg.get(tool_id, {})), d.info])
 	info.modulate = Color.WHITE
 	ghost_key = ""
 
@@ -348,10 +444,10 @@ func _slot(i: int) -> void:
 func save_slot(n: String) -> void:
 	var a := []
 	for c in design:
-		a.append([c.x, c.y, c.z, design[c][0], design[c][1]])
+		a.append([c.x, c.y, c.z, design[c][0], design[c][1], cfg(c)])
 	var f := FileAccess.open("user://car_%s.json" % n, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({paint = paint, parts = a}))
+		f.store_string(JSON.stringify({body = body, parts = a}))
 
 func load_slot(n: String) -> bool:
 	var path := "user://car_%s.json" % n
@@ -362,13 +458,13 @@ func load_slot(n: String) -> bool:
 		return false
 	var d := {}
 	for a in j.parts:
-		if a is Array and a.size() == 5 and Parts.T.has(a[3]):
-			d[Vector3i(int(a[0]), int(a[1]), int(a[2]))] = [a[3], int(a[4])]
+		if a is Array and a.size() >= 5 and Parts.T.has(a[3]):
+			d[Vector3i(int(a[0]), int(a[1]), int(a[2]))] = [a[3], int(a[4]), a[5] if a.size() > 5 and a[5] is Dictionary else {}]
 	if d.is_empty():
 		return false
 	design = d
-	paint = clampi(int(j.get("paint", 0)), 0, Parts.PAINTS.size() - 1)
-	Parts.set_paint(paint)
+	body = j.body if j.get("body") is Dictionary else {}
+	sel = null
 	_sync()
 	return true
 
@@ -396,6 +492,7 @@ func _undo() -> void:
 	if not undo.is_empty():
 		design = undo.pop_back()
 		refresh()
+		_show_panel()
 
 func refresh() -> void:
 	occ.clear()
@@ -404,19 +501,255 @@ func refresh() -> void:
 	nodes.clear()
 	var tn := {}
 	for c in design:
-		for q in Parts.cells(design[c][0], c):
+		for q in Parts.cells(design[c][0], c, cfg(c)):
 			occ[q] = c
-		var v := Parts.visual(design[c][0], c)
+		var v := Parts.visual(design[c][0], c, cfg(c), body)
 		v.position = Vector3(c)
-		v.basis = Parts.basis_of(design[c][1])
+		v.basis = Parts.basis_of(design[c][1], design[c][0], cfg(c))
 		model.add_child(v)
 		nodes[c] = v
 		if design[c][0] == "track":
 			tn[c] = v
 	Track.build_all(tn, model)
+	_apply_xray()
 	_stats()
 	save_slot("auto")
 	ghost_key = ""
+
+func cfg(c: Vector3i) -> Dictionary:
+	return design[c][2] if design[c].size() > 2 else {}
+
+## Рентген: корпус почти прозрачный, видно модули внутри.
+func _apply_xray() -> void:
+	var gm := _flat(Color(0.55, 0.75, 0.85, 0.13))
+	for c in nodes:
+		if not design.has(c): continue
+		var hollow: bool = not design[c][0] in ["diesel", "motor", "screw", "jet", "prop"]
+		for m in nodes[c].find_children("*", "MeshInstance3D", true, false):
+			if m.name == "module":
+				m.visible = xray
+			else:
+				m.material_override = gm if xray and hollow else null
+	if sel != null and design.has(sel):
+		var id: String = design[sel][0]
+		sel_mark.visible = true
+		var z := Parts.size(id, cfg(sel))
+		sel_mark.scale = z + Vector3.ONE * 0.12
+		sel_mark.position = Vector3(sel) + Parts.basis_of(design[sel][1]) * (Parts.center(id, sel, cfg(sel)) + Parts.offset(id, sel, cfg(sel)))
+	else:
+		sel_mark.visible = false
+
+func _set_opt(i: int) -> void:
+	var o: Array = OPTS[i]
+	opts[o[0]] = (int(opts[o[0]]) + 1) % o[2].size()
+	_sync()
+	var f := FileAccess.open("user://settings.json", FileAccess.WRITE)
+	if f: f.store_string(JSON.stringify(opts))
+	settings_changed.emit()
+
+func load_opts(default_q: int) -> void:
+	opts.q = default_q
+	var j = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json")) if FileAccess.file_exists("user://settings.json") else null
+	if j is Dictionary:
+		for o in OPTS:
+			if j.has(o[0]): opts[o[0]] = clampi(int(j[o[0]]), 0, o[2].size() - 1)
+	_sync()
+
+# ---------- Панель настройки ----------
+
+func _lbl(t: String, sz := 15, c := Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_size_override("font_size", sz)
+	l.add_theme_color_override("font_color", c)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pbox.add_child(l)
+	return l
+
+func _slider(name_: String, a: float, b: float, st: float, v: float, unit: String, cb: Callable) -> void:
+	var l := _lbl("")
+	var f := func(x: float) -> void: l.text = "%s:  %s %s" % [name_, str(snappedf(x, st)), unit]
+	f.call(v)
+	var h := HBoxContainer.new()
+	pbox.add_child(h)
+	var s := HSlider.new()
+	s.min_value = a
+	s.max_value = b
+	s.step = st
+	s.value = v
+	s.custom_minimum_size.y = 34
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.focus_mode = Control.FOCUS_NONE
+	s.scrollable = false
+	s.value_changed.connect(func(x): f.call(x); cb.call(x))
+	var bs := []
+	for d in [-1, 1]: # точная подстройка
+		var bt := _button("−" if d < 0 else "+", func(): s.value += st * d, 38)
+		bt.custom_minimum_size.y = 34
+		bs.append(bt)
+	h.add_child(bs[0])
+	h.add_child(s)
+	h.add_child(bs[1])
+
+func _choice(name_: String, items: Array, v: int, cb: Callable) -> void:
+	_lbl(name_ + ":")
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.custom_minimum_size.y = 40
+	o.add_theme_font_size_override("font_size", 16)
+	o.get_popup().add_theme_font_size_override("font_size", 19)
+	o.get_popup().add_theme_constant_override("v_separation", 12)
+	for i in items: o.add_item(i)
+	o.selected = v
+	o.item_selected.connect(cb)
+	pbox.add_child(o)
+
+func _color(name_: String, v: String, cb: Callable) -> void:
+	_lbl(name_ + ":")
+	var g := HFlowContainer.new()
+	pbox.add_child(g)
+	for h in ["57633a", "2f3622", "a08a5a", "6b7078", "d8dcdf", "2a2d31", "7a2b20", "1f3a5f", "c9a227", "e8e4d8"]:
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(38, 34)
+		b.focus_mode = Control.FOCUS_NONE
+		for st in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(st, _style(Color(h)))
+		b.pressed.connect(func(): cb.call(h))
+		g.add_child(b)
+	var cp := ColorPickerButton.new()
+	cp.custom_minimum_size = Vector2(110, 34)
+	cp.text = "Любой"
+	cp.color = Color(v)
+	cp.focus_mode = Control.FOCUS_NONE
+	cp.edit_alpha = false
+	cp.color_changed.connect(func(c): cb.call(c.to_html(false)))
+	g.add_child(cp)
+
+func _show_panel() -> void:
+	panel.visible = tune
+	bar.visible = not tune
+	for c in pbox.get_children():
+		c.queue_free()
+	if not tune:
+		_apply_xray()
+		return
+	if sel == null or not design.has(sel):
+		sel = null
+		_lbl("ВСЯ МАШИНА", 19, Color(1, 0.8, 0.4))
+		_lbl("Здесь окраска целиком. Чтобы изменить одну деталь, нажми на неё.", 14, Color(0.75, 0.8, 0.8))
+		_paint_ui(body, func(k, v): body[k] = v; _touch_cfg())
+		_apply_xray()
+		return
+	var id: String = design[sel][0]
+	var g := cfg(sel)
+	_lbl(Parts.T[id].name.to_upper(), 19, Color(1, 0.8, 0.4))
+	var sm := _lbl("", 14, Color(0.7, 0.9, 1.0))
+	sm.name = "summary"
+	_summary()
+	if id in Parts.HOLLOW:
+		var keys := [""] + Parts.MODS.keys()
+		_choice("Внутри", ["Пусто"] + Parts.MODS.values().map(func(m): return m[0]), keys.find(g.get("mod", "")), func(i):
+			_set_cfg("mod", keys[i], false)
+			_set_cfg("amt", Parts.MODS[keys[i]][5] if keys[i] != "" else 0)
+			if keys[i] != "" and not xray:
+				xray = true
+				_sync()
+			_show_panel.call_deferred())
+		if Parts.MODS.has(g.get("mod", "")):
+			var m: Array = Parts.MODS[g.mod]
+			_lbl(m[10], 13, Color(0.75, 0.8, 0.8))
+			_slider(m[1], m[2], m[3], m[4], Parts.mod_amount(g), m[6], func(v): _set_cfg("amt", v))
+	for p in Parts.params(id):
+		var k: String = p[0]
+		if p[2] is Array:
+			_choice(p[1], p[2], int(Parts.val(id, g, k)), func(i): _set_cfg(k, i))
+		else:
+			_slider(p[1], p[2], p[3], p[4], Parts.val(id, g, k), p[6], func(v): _set_cfg(k, v))
+	_lbl("ОКРАСКА ДЕТАЛИ", 16, Color(1, 0.8, 0.4))
+	_paint_ui(g, func(k, v): _set_cfg(k, v))
+	pbox.add_child(_button("Применить ко всем таким же", _copy_all))
+	pbox.add_child(_button("Сбросить настройки", func(): _push(); _write(sel, {}); refresh(); _show_panel()))
+	pbox.add_child(_button("Удалить деталь", func(): _delete([_cell_of(sel), Vector3i.UP]); sel = null; _show_panel()))
+	_apply_xray()
+
+func _cell_of(c: Vector3i) -> Vector3i:
+	return Parts.cells(design[c][0], c, cfg(c))[0]
+
+func _paint_ui(g: Dictionary, cb: Callable) -> void:
+	var pick := func(k: String, d): return g.get(k, body.get(k, d))
+	_choice("Рисунок", Parts.PATTERNS, int(pick.call("ptn", 1)), func(i): cb.call("ptn", i))
+	_color("Основной цвет", str(pick.call("c1", "57633a")), func(c): cb.call("c1", c))
+	_color("Второй цвет", str(pick.call("c2", "2f3622")), func(c): cb.call("c2", c))
+	for p in [["gls", "Блеск", 0.25], ["mtl", "Металлик", 0.15], ["drt", "Грязь и износ", 0.35]]:
+		_slider(p[1], 0, 1, 0.05, float(pick.call(p[0], p[2])), "", func(v): cb.call(p[0], v))
+
+func _summary() -> void:
+	var l = pbox.get_node_or_null("summary")
+	if l == null or sel == null: return
+	var id: String = design[sel][0]
+	var g := cfg(sel)
+	var t := "Масса: %d кг" % (Parts.mass(id, g) + Parts.mod_mass(g))
+	if Parts.T[id].cat == 4:
+		var d := Parts.gun(id, g)
+		if id in ["turret", "auto"]:
+			t += "\nСкорость снаряда %d м/с, пробитие %d мм\nСнаряд %.1f кг, перезарядка %.2f с" % [d.v, d.pen, d.m, d.reload]
+		else:
+			t += "\nПробитие %d мм, урон %d" % [d.pen, d.dmg]
+	elif id in ["armor", "wedge"]:
+		t += "\nЗащита: как %d мм стали" % Parts.armor_mm(id, g)
+	elif id in ["diesel", "motor"]:
+		t += "\nС наддувом: %d кВт" % (Parts.val(id, g, "pw") * (1 + 0.6 * Parts.val(id, g, "turbo") / 100.0))
+	l.text = t
+
+func _write(c: Vector3i, g: Dictionary) -> void:
+	design[c] = [design[c][0], design[c][1], g]
+	var m := Vector3i(-c.x, c.y, c.z)
+	if sym and c.x != 0 and design.has(m) and design[m][0] == design[c][0]:
+		design[m] = [design[m][0], design[m][1], g.duplicate()]
+
+## Меняет одну настройку. Размер крыла может не поместиться — тогда откат.
+func _set_cfg(k: String, v, live := true) -> void:
+	if sel == null or not design.has(sel): return
+	if push_t <= 0.0: _push()
+	push_t = 1.0
+	var old := cfg(sel)
+	var g := old.duplicate()
+	g[k] = v
+	if g.get("mod", "x") == "": g.erase("mod")
+	var id: String = design[sel][0]
+	if k in ["sp", "ch"]:
+		var m := Vector3i(-sel.x, sel.y, sel.z)
+		for c in ([sel, m] if sym and sel.x != 0 else [sel]):
+			if not design.has(c) or design[c][0] != id: continue
+			for q in Parts.cells(id, c, g):
+				if (occ.has(q) and occ[q] != c) or not _in_grid(q):
+					note("Не помещается: мешает соседняя деталь или край")
+					_show_panel.call_deferred()
+					return
+	_write(sel, g)
+	var keep := g.duplicate()
+	for x in ["mod", "amt", "ox", "oy", "oz"]: keep.erase(x)
+	last_cfg[id] = keep
+	if live: _touch_cfg()
+
+func _touch_cfg() -> void:
+	dirty = true
+
+func _copy_all() -> void:
+	_push()
+	var id: String = design[sel][0]
+	var src := cfg(sel)
+	var n := 0
+	for c in design.keys():
+		if design[c][0] != id: continue
+		var g := src.duplicate()
+		for k in ["mod", "amt", "sp", "ch"]: # модули и габариты крыльев у каждой детали свои
+			g.erase(k)
+			if cfg(c).has(k): g[k] = cfg(c)[k]
+		design[c] = [id, design[c][1], g]
+		n += 1
+	refresh()
+	note("Применено к деталям: %d" % n)
 
 func _stats() -> void:
 	var m := 0.0
@@ -427,23 +760,44 @@ func _stats() -> void:
 	var lw := 0.0
 	var area := 0.0
 	var thrust := 0.0
+	var heat := 0.0
+	var cool := 0.0
+	var fl := 0.0
+	var am := 0.0
+	var rl := 0.0
 	var n := {}
 	for c in design:
 		var id: String = design[c][0]
 		var d: Dictionary = Parts.T[id]
-		var p := Vector3(c) + Parts.basis_of(design[c][1]) * Parts.center(id, c)
+		var g := cfg(c)
+		var p := Vector3(c) + Parts.basis_of(design[c][1]) * (Parts.center(id, c, g) + Parts.offset(id, c, g))
+		var pm: float = Parts.mass(id, g) + Parts.mod_mass(g) + {"diesel": 34.0, "motor": 34.0, "prop": 100.0, "rotor": 100.0, "jet": 210.0}.get(id, 0.0)
 		n[id] = n.get(id, 0) + 1
-		m += d.mass
-		com += p * d.mass
-		pw += d.get("power", 0.0)
-		vol += d.vol
+		m += pm
+		com += p * pm
+		if id in ["diesel", "motor"]:
+			var tb := Parts.val(id, g, "turbo") / 100.0
+			pw += Parts.val(id, g, "pw") * 1000.0 * (1.0 + 0.6 * tb)
+			heat += Parts.val(id, g, "pw") * (1.0 + 1.1 * tb)
+			cool += Parts.val(id, g, "pw") * 1.25
+		match g.get("mod", ""):
+			"fuel": fl += Parts.mod_amount(g)
+			"rad": cool += Parts.mod_amount(g)
+			"ammo": am += Parts.mod_amount(g)
+		vol += Parts.volume(id, g)
 		if id == "wing" or id == "stab":
-			var w := 6.0 * 4.6 if id == "wing" else 2.0 * 3.4 * 0.7
-			lift += (p + Vector3(0, 0, -0.45 if id == "wing" else -0.2)) * w
+			var ar := Parts.val(id, g, "sp") * (Parts.val(id, g, "ch") * (1.0 - Parts.val(id, g, "tap") / 200.0) if id == "wing" else 1.0)
+			var w := ar * (4.6 if id == "wing" else 2.4)
+			lift += (p + Vector3(0, 0, -0.25 * Parts.val(id, g, "ch") if id == "wing" else -0.2)) * w
 			lw += w
-			if id == "wing": area += 6.0
-		if id == "prop": thrust += 18000.0
-		if id == "jet": thrust += 40000.0
+			if id == "wing": area += ar
+		if id == "prop":
+			var pp := Parts.val(id, g, "pw") * 1000.0 * (1.0 + 0.5 * Parts.val(id, g, "turbo") / 100.0)
+			thrust += pow(pp * pp * 2.0 * 1.225 * PI * pow(Parts.val(id, g, "dia") / 2.0, 2.0), 1.0 / 3.0) * 0.75
+		if id == "jet": thrust += Parts.val(id, g, "thr") * 1000.0 * (1.55 if Parts.val(id, g, "ab") > 0 else 1.0)
+		if id == "rotor":
+			var pp := Parts.val(id, g, "pw") * 1000.0
+			rl += pow(pp * pp * 2.0 * 1.225 * PI * pow(Parts.val(id, g, "rad"), 2.0), 1.0 / 3.0) * 0.71 / 9800.0
 	if m > 0: com /= m
 	com_mark.visible = m > 0
 	com_mark.position = com
@@ -456,7 +810,9 @@ func _stats() -> void:
 	if area > 0:
 		t += "\nКрыло: %d м², отрыв от %d км/ч" % [area, sqrt(2.0 * m * 9.8 / (1.225 * area * 1.05)) * 3.6]
 	if thrust > 0: t += "\nТяга/вес: %.2f" % (thrust / (m * 9.8))
-	if n.has("rotor"): t += "\nПодъёмная сила: %.1f т" % (n.rotor * 7.3)
+	if rl > 0: t += "\nПодъёмная сила: %.1f т" % rl
+	if fl > 0 or am > 0: t += "\nТопливо: %d л    Боеукладка: %d" % [fl, am]
+	if heat > 0: t += "\nОхлаждение: %d%%" % int(cool / heat * 100.0)
 	t += "\nПлавучесть: %d%%" % int(vol * 1000.0 / maxf(m, 1.0) * 100.0) + (" (плавает)" if vol * 1000.0 > m * 1.1 else " (тонет)")
 	t += "\nЖёлтый шар — центр масс"
 	if area > 0: t += "\nСиний шар — центр подъёмной силы"
@@ -469,7 +825,8 @@ func _stats() -> void:
 	if drive > 0 and pw <= 0: w.append("Нет мотора: добавь дизель или мотор")
 	if drive == 0 and thrust <= 0 and not n.has("rotor"): w.append("Нечем двигаться: нужны колёса, гусеницы или винты")
 	if n.get("rotor", 0) == 1 and not n.has("tail"): w.append("Без хвостового винта вертолёт закрутит")
-	if n.has("rotor") and n.rotor * 6500 < m: w.append("Слишком тяжёлый для этого числа несущих винтов")
+	if n.has("rotor") and rl * 900.0 < m: w.append("Слишком тяжёлый для этого числа несущих винтов")
+	if heat > cool: w.append("Мотор будет перегреваться: поставь радиатор внутрь блока")
 	if area > 0 and thrust > 0 and not n.has("rotor"):
 		if not n.has("stab"): w.append("Нет стабилизатора: не будет управления по высоте")
 		if not n.has("fin"): w.append("Нет киля: будет рыскать")
@@ -506,7 +863,7 @@ func _pick(at: Vector2) -> Array:
 	return res
 
 func _free(id: String, c: Vector3i) -> bool:
-	for q in Parts.cells(id, c):
+	for q in Parts.cells(id, c, last_cfg.get(id, {})):
 		if occ.has(q) or not _in_grid(q):
 			return false
 	return true
@@ -531,10 +888,11 @@ func _place(hit: Array) -> void:
 		for k in design.keys():
 			if design[k][0] == "cockpit":
 				design.erase(k)
-	design[c] = [tool_id, rot]
+	var ng: Dictionary = last_cfg.get(tool_id, {})
+	design[c] = [tool_id, rot, ng.duplicate()]
 	var mc := Vector3i(-c.x, c.y, c.z)
 	if sym and c.x != 0 and tool_id != "cockpit" and _free(tool_id, mc):
-		design[mc] = [tool_id, Parts.mirror_rot(rot)]
+		design[mc] = [tool_id, Parts.mirror_rot(rot), ng.duplicate()]
 	refresh()
 
 func _delete(hit: Array) -> void:
@@ -551,6 +909,10 @@ func _delete(hit: Array) -> void:
 
 func _act(at: Vector2, del: bool) -> void:
 	var h := _pick(at)
+	if tune and not del:
+		sel = occ[h[0]] if not h.is_empty() and occ.has(h[0]) else null
+		_show_panel()
+		return
 	if h.is_empty():
 		return
 	if del: _delete(h)
@@ -601,7 +963,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_R: rot += 1; _sync()
-			KEY_X: erase = not erase; _sync()
+			KEY_X: erase = not erase; tune = false; _show_panel(); _sync()
+			KEY_C: tune = not tune; erase = false; sel = null; _show_panel(); _sync()
+			KEY_V: xray = not xray; _sync(); _apply_xray()
 			KEY_M: sym = not sym; _sync()
 			KEY_Z: _undo()
 			KEY_T, KEY_ENTER: _go()
@@ -613,7 +977,7 @@ func _pan(d: Vector2) -> void:
 func _hover(at: Vector2) -> void:
 	var h := _pick(at)
 	var c = null
-	if not h.is_empty() and not erase:
+	if not h.is_empty() and not erase and not tune:
 		c = _fit(tool_id, h)
 	var key := str(c) + tool_id + str(rot)
 	if key == ghost_key:
@@ -623,9 +987,9 @@ func _hover(at: Vector2) -> void:
 		ghost.queue_free()
 		ghost = null
 	if c != null:
-		ghost = Parts.visual(tool_id, c)
+		ghost = Parts.visual(tool_id, c, last_cfg.get(tool_id, {}))
 		ghost.position = Vector3(c)
-		ghost.basis = Parts.basis_of(rot)
+		ghost.basis = Parts.basis_of(rot, tool_id, last_cfg.get(tool_id, {}))
 		add_child(ghost)
 		for m in ghost.find_children("*", "MeshInstance3D", true, false):
 			m.material_override = _flat(Color(0.5, 1, 0.5, 0.35))
@@ -633,6 +997,11 @@ func _hover(at: Vector2) -> void:
 func _process(dt: float) -> void:
 	if not visible:
 		return
+	push_t = maxf(push_t - dt, 0.0)
+	if dirty: # не чаще раза в кадр, чтобы ползунки шли плавно
+		dirty = false
+		refresh()
+		_summary()
 	if note_t > 0.0:
 		note_t -= dt
 		if note_t <= 0.0:

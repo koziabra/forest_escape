@@ -35,6 +35,10 @@ func buttons() -> Array:
 	var out := [["hangar", "Ангар", Vector2(62, 44), 36], ["reset", "Заново", Vector2(146, 44), 36], ["view", "Вид", Vector2(230, 44), 36]]
 	if not car:
 		return out
+	if car.parts.any(func(p): return p.id == "lamp"):
+		out.append(["lights", "Фары", Vector2(62, 126), 34])
+	if car.kind == "plane":
+		out.append(["flaps", "Закрыл.\n" + ("вып" if car.flaps else "убр"), Vector2(146, 126), 34])
 	if car.kind != "ground":
 		out.append(["assist", "Помощь\n" + ("вкл" if car.assist else "выкл"), Vector2(314, 44), 36])
 	if not touch:
@@ -126,11 +130,11 @@ func _draw() -> void:
 		draw_arc(pin, 9, 0, TAU, 24, Color(1, 0.7, 0.2), 2.5, true)
 		draw_circle(pin, 2, Color(1, 0.7, 0.2))
 	if car.reload_left > 0.0:
-		draw_arc(m, 28, -PI / 2, -PI / 2 + TAU * (1.0 - car.reload_left / 6.0), 40, Color(1, 0.7, 0.2, 0.9), 3.0, true)
+		draw_arc(m, 28, -PI / 2, -PI / 2 + TAU * (1.0 - car.reload_left / maxf(car.reload_full, 0.1)), 40, Color(1, 0.7, 0.2, 0.9), 3.0, true)
 	# приборы
 	var y := 34.0
 	var x := w - 270
-	draw_style_box(_panel(), Rect2(x - 14, 8, 276, 168 if car.kind != "ground" else 122))
+	draw_style_box(_panel(), Rect2(x - 14, 8, 276, (190 if car.kind != "ground" else 144) + 20 * maxi(ceili(car.ammo.size() / 2.0) - 1, 0)))
 	_text(Vector2(x, y + 6), "%d км/ч" % (car.linear_velocity.length() * 3.6), 30)
 	var row := y + 32
 	if car.kind == "ground":
@@ -153,7 +157,21 @@ func _draw() -> void:
 	var am := []
 	for k in car.ammo:
 		am.append("%s: %d" % [k, car.ammo[k]])
-	_text(Vector2(x, row), "  ".join(am) if am.size() else "Мишени: %d из %d" % [world.killed, world.targets.size()])
+	if am.is_empty():
+		am.append("Мишени: %d из %d" % [world.killed, world.targets.size()])
+	for i in am.size(): # по два вида боеприпасов в строке
+		_text(Vector2(x + 134 * (i % 2), row + 20 * (i >> 1)), am[i], 16)
+	row += 20 * ((am.size() - 1) >> 1)
+	row += 22
+	if car.fuel_max > 0.0 and not car.god:
+		var ft: float = car.fuel / car.fuel_max
+		_text(Vector2(x, row), "Топливо %d л" % car.fuel, 16, Color.WHITE if ft > 0.15 else Color(1, 0.45, 0.3))
+		if car.base_power > 0.0:
+			_text(Vector2(x + 140, row), "Мотор %d°" % car.temp, 16, Color.WHITE if car.temp < 110.0 else Color(1, 0.45, 0.3))
+	if car.fire_t > 0.0:
+		_text(Vector2(0, h * 0.34), "ПОЖАР!", 30, Color(1, 0.4, 0.15), HORIZONTAL_ALIGNMENT_CENTER, w)
+	if car.vrs > 0.4 and car.kind == "heli" and not car.on_ground:
+		_text(Vector2(0, h * 0.3), "ВИХРЕВОЕ КОЛЬЦО! Лети вперёд", 26, Color(1, 0.35, 0.25), HORIZONTAL_ALIGNMENT_CENTER, w)
 	if car.parts.is_empty():
 		_text(Vector2(0, h * 0.4), "Машина разрушена. Нажми «Заново» или «Ангар»", 28, Color(1, 0.6, 0.35), HORIZONTAL_ALIGNMENT_CENTER, w)
 	if msg_t > 0.0:
@@ -161,7 +179,7 @@ func _draw() -> void:
 	if not touch:
 		var hint := "WASD — ехать   Пробел — тормоз   Мышь — прицел   ЛКМ — огонь   ПКМ — ракеты/бомбы   V — вид   R — заново   B — ангар"
 		if car.kind == "plane":
-			hint = "Shift/Ctrl — газ   S/W — нос вверх/вниз   A/D — крен   Q/E — руль   F — помощник   ЛКМ/ПКМ — оружие   R — заново   B — ангар"
+			hint = "Shift/Ctrl — газ   S/W — нос вверх/вниз   A/D — крен   Q/E — руль   F — помощник   G — закрылки   ЛКМ/ПКМ — оружие   R — заново   B — ангар"
 		elif car.kind == "heli":
 			hint = "Shift/Ctrl — вверх/вниз   WASD — наклон   Q/E — поворот   F — помощник   ЛКМ/ПКМ — оружие   R — заново   B — ангар"
 		_text(Vector2(0, h - 14), hint, 15, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER, w)

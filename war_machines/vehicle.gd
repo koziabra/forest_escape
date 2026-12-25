@@ -4,7 +4,6 @@ extends RigidBody3D
 const Parts := preload("res://parts.gd")
 const Track := preload("res://track.gd")
 const RHO0 := 1.225
-const GEARS := [0.12, 0.2, 0.32, 0.48, 0.7, 1.0]
 
 signal part_lost(id)
 
@@ -66,10 +65,38 @@ var collective := 0.0
 var recoil: Array = []
 var gun_t := {}
 var mounted: Node3D
+# Внутренности и состояние систем
+var gears: Array = [0.12, 0.2, 0.32, 0.48, 0.7, 1.0]
+var vmax := 19.0
+var rev := 2200.0
+var fuel := 0.0
+var fuel_max := 1.0
+var temp := 40.0
+var cooling := 1.0
+var gen_max := 1.0
+var load_now := 0.0       # текущая нагрузка моторов 0..1
+var base_power := 0.0
+var crew := 0
+var gyro := 0.0
+var fire_t := 0.0
+var flaps := false
+var vrs := 0.0
+var flap_pos := 0.0
+var lights := false
+var wing_ar := 7.0
+var wing_cl := 0.0
+var wing_z := 0.0
+var fuel_t := 0.0
+var fix_t := 0.0
+var wind_v := Vector3.ZERO
+var mach := 0.0
+var god := false
+var reload_full := 6.0
+signal note(text)
 var hits: Array = []
 var time := 0.0
 
-func setup(design: Dictionary) -> void:
+func setup(design: Dictionary, body := {}) -> void:
 	continuous_cd = true
 	can_sleep = false
 	contact_monitor = true
@@ -89,15 +116,29 @@ func setup(design: Dictionary) -> void:
 	for c in connected(design):
 		var id: String = design[c][0]
 		var rot: int = design[c][1]
-		var d: Dictionary = Parts.T[id]
-		var b := Parts.basis_of(rot)
-		var p := {id = id, cell = c, rot = rot, mass = d.mass, basis = b, pos = Vector3(c) + b * Parts.center(id, c), side = Parts.side(c), alive = true, cells = Parts.cells(id, c), used = false}
-		p.node = Parts.visual(id, c)
+		var g: Dictionary = design[c][2] if design[c].size() > 2 else {}
+		var b := Parts.basis_of(rot, id, g)
+		var p := {id = id, cell = c, rot = rot, g = g, basis = b, side = Parts.side(c), alive = true, cells = Parts.cells(id, c, g), hp = 100.0, mod = g.get("mod", "") if id in Parts.HOLLOW else ""}
+		p.pos = Vector3(c) + Parts.basis_of(rot) * (Parts.center(id, c, g) + Parts.offset(id, c, g))
+		p.mass0 = Parts.mass(id, g)
+		p.size = Parts.size(id, g)
+		if p.mod != "":
+			p.amt = Parts.mod_amount(g)
+			p.mod0 = Parts.MODS[p.mod][9]
+			p.modk = Parts.MODS[p.mod][8]
+		if id in ["diesel", "motor"]: # расходный бачок мотора, чтобы ездить можно было и без баков
+			p.tank = 40.0
+		elif id in ["prop", "rotor"]:
+			p.tank = 120.0
+		elif id == "jet":
+			p.tank = 250.0
+		p.tank0 = p.get("tank", 0.0)
+		p.node = Parts.visual(id, c, g, body)
 		p.node.position = Vector3(c)
 		p.node.basis = b
 		mounted.add_child(p.node)
 		var cs := CollisionShape3D.new()
-		cs.shape = Parts.shape(id)
+		cs.shape = Parts.shape(id, g)
 		cs.position = p.pos
 		if id in ["track", "wheel", "wheel_s", "gear"]:
 			cs.position.y += 0.1
@@ -106,7 +147,7 @@ func setup(design: Dictionary) -> void:
 		add_child(cs)
 		p.shape = cs
 		if id == "rockets":
-			p.rounds = 8
+			p.rounds = int(Parts.val(id, g, "n"))
 		for q in p.cells:
 			by_cell[q] = p
 		parts.append(p)
@@ -118,7 +159,7 @@ static func connected(design: Dictionary) -> Array:
 	var occ := {}
 	var start = null
 	for c in design:
-		for q in Parts.cells(design[c][0], c):
+		for q in Parts.cells(design[c][0], c, design[c][2] if design[c].size() > 2 else {}):
 			occ[q] = c
 		if design[c][0] == "cockpit":
 			start = c
@@ -128,7 +169,7 @@ static func connected(design: Dictionary) -> Array:
 	var queue := [start]
 	while not queue.is_empty():
 		var c = queue.pop_back()
-		for q in Parts.cells(design[c][0], c):
+		for q in Parts.cells(design[c][0], c, design[c][2] if design[c].size() > 2 else {}):
 			for n in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
 				if occ.has(q + n) and not seen.has(occ[q + n]):
 					seen[occ[q + n]] = true
@@ -143,58 +184,146 @@ func _detect_kind() -> void:
 	else:
 		kind = "ground"
 
-## Пересчёт массы, центра масс, моментов инерции и списков после сборки или поломки.
-func _rebuild() -> void:
+func _pmass(p: Dictionary) -> float:
+	var m: float = p.mass0 + p.get("tank", 0.0) * 0.84
+	if p.mod != "":
+		m += p.mod0 + p.modk * p.amt
+	return m
+
+## Масса, центр масс и инерция: меняются, когда выгорает топливо и уходят боеприпасы.
+func _mass_props() -> void:
 	var m := 0.0
 	com = Vector3.ZERO
-	for l in [wheels, aero, thrusters, rotors, tails, guns, screws]:
-		l.clear()
-	power = 0.0
-	radius = 2.0
 	for p in parts:
+		p.mass = _pmass(p)
 		m += p.mass
 		com += p.pos * p.mass
-	if m <= 0.0:
-		return
 	com /= m
 	var inert := Vector3.ZERO
 	for p in parts:
-		var r: Vector3 = p.pos - com
-		var s := Parts.size(p.id)
-		inert += p.mass * Vector3(r.y * r.y + r.z * r.z + (s.y * s.y + s.z * s.z) / 12.0, r.x * r.x + r.z * r.z + (s.x * s.x + s.z * s.z) / 12.0, r.x * r.x + r.y * r.y + (s.x * s.x + s.y * s.y) / 12.0)
-		radius = maxf(radius, r.length() + 1.0)
-		match p.id:
+		var q: Vector3 = p.pos - com
+		var z: Vector3 = p.size
+		inert += p.mass * Vector3(q.y * q.y + q.z * q.z + (z.y * z.y + z.z * z.z) / 12.0, q.x * q.x + q.z * q.z + (z.x * z.x + z.z * z.z) / 12.0, q.x * q.x + q.y * q.y + (z.x * z.x + z.y * z.y) / 12.0)
+	mass = m
+	center_of_mass = com
+	inertia = inert
+
+## Пересборка всех списков и характеристик после сборки или поломки.
+func _rebuild() -> void:
+	for l in [wheels, aero, thrusters, rotors, tails, guns, screws]:
+		l.clear()
+	base_power = 0.0
+	radius = 2.0
+	if parts.is_empty():
+		return
+	_mass_props()
+	var rad := 0.0
+	var box = null
+	var turbo_heat := 0.0
+	gen_max = 0.0
+	fuel_max = 0.0
+	crew = 0
+	gyro = 0.0
+	rev = 0.0
+	var wa := 0.0
+	var wx := 0.0
+	for p in parts:
+		var id: String = p.id
+		var g: Dictionary = p.g
+		radius = maxf(radius, (p.pos - com).length() + 1.0)
+		fuel_max += p.tank0
+		match p.mod:
+			"fuel": fuel_max += Parts.mod_amount(g)
+			"rad": rad += p.amt * 1000.0
+			"box": box = p
+			"crew": crew += int(p.amt)
+			"gyro": gyro += p.amt * 1000.0
+		match id:
 			"track", "wheel", "wheel_s", "gear":
-				p.r = {track = 0.43, gear = 0.35}.get(p.id, 0.55)
-				p.trav = 0.35 if p.id == "track" else 0.45
+				p.r = Parts.val(id, g, "r") + (0.03 if id == "track" else 0.0)
+				p.w = Parts.val(id, g, "w")
+				p.trav = Parts.val(id, g, "trav")
+				p.str = deg_to_rad(Parts.val(id, g, "str")) if id.begins_with("wheel") else 0.0
+				p.drv = id == "track" or (id != "gear" and Parts.val(id, g, "drv") > 0)
+				p.tyre = int(Parts.val(id, g, "tyre")) if id.begins_with("wheel") else 0
 				if not p.has("z"):
 					p.z = Vector2.ZERO
 					p.comp = 0.0
 					p.n = 0.0
 					p.spin = 0.0
+					p.ang = 0.0
+					p.scl = p.node.get_node("wheel").scale
 				wheels.append(p)
-			"wing", "stab", "fin": aero.append(p)
+			"wing", "stab", "fin":
+				var sp := Parts.val(id, g, "sp")
+				var swp := deg_to_rad(Parts.val(id, g, "swp"))
+				var dih := deg_to_rad(Parts.val(id, g, "dih")) if id != "fin" else 0.0
+				var ch := Parts.val(id, g, "ch") if id == "wing" else 1.0
+				p.area = sp * ch * (1.0 - (Parts.val(id, g, "tap") / 200.0 if id == "wing" else 0.0))
+				p.swp = swp
+				p.fr = Basis(Vector3.BACK, dih * p.side) # собственная система панели с учётом поперечного V
+				p.inc = deg_to_rad(Parts.val(id, g, "inc")) if id != "fin" else 0.0
+				p.thk = Parts.val(id, g, "thk") / 100.0 if id == "wing" else 0.09
+				p.cam = Parts.val(id, g, "cam") * 0.018 if id == "wing" else 0.0
+				p.defl = deg_to_rad(Parts.val(id, g, "defl")) if id != "wing" else Parts.val(id, g, "ail") / 100.0 * 0.33
+				p.flp = Parts.val(id, g, "flp") / 100.0 if id == "wing" else 0.0
+				p.ac = p.pos + Vector3(0, 0, -0.25 * ch if id == "wing" else -0.2)
+				p.lmax = p.area * 24000.0 * (p.thk / 0.12)
+				p.over = 0.0
+				if id == "wing":
+					wa += p.area
+					wx = maxf(wx, absf(p.pos.x - com.x) + sp * 0.5)
+				aero.append(p)
 			"prop", "jet":
 				if not p.has("spool"):
 					p.spool = 0.0
+				if id == "prop":
+					p.pw = Parts.val(id, g, "pw") * 1000.0 * (1.0 + 0.5 * Parts.val(id, g, "turbo") / 100.0)
+					p.disc = PI * pow(Parts.val(id, g, "dia") * 0.5, 2.0)
+					p.pch = Parts.val(id, g, "pch") / 100.0
+					p.sol = 0.82 + 0.06 * Parts.val(id, g, "bl")
+				else:
+					p.thr = Parts.val(id, g, "thr") * 1000.0
+					p.ab = Parts.val(id, g, "ab") > 0
 				thrusters.append(p)
-			"rotor": rotors.append(p)
-			"tail": tails.append(p)
-			"screw": screws.append(p)
-			"diesel", "motor": power += Parts.T[p.id].power
-		if Parts.GUNS.has(p.id):
+			"rotor":
+				p.pw = Parts.val(id, g, "pw") * 1000.0
+				p.rad = Parts.val(id, g, "rad")
+				p.sol = 0.86 + 0.035 * Parts.val(id, g, "bl") * Parts.val(id, g, "tw") / 0.4
+				rotors.append(p)
+			"tail":
+				p.fmax = 20000.0 * pow(Parts.val(id, g, "rad"), 1.4) * (0.7 + 0.075 * Parts.val(id, g, "bl"))
+				tails.append(p)
+			"screw":
+				p.disc = PI * pow(Parts.val(id, g, "dia") * 0.5, 2.0)
+				p.sol = 0.7 + 0.1 * Parts.val(id, g, "bl")
+				screws.append(p)
+			"diesel", "motor":
+				var tb := Parts.val(id, g, "turbo") / 100.0
+				var pw: float = Parts.val(id, g, "pw") * 1000.0 * clampf(p.hp / 60.0, 0.15, 1.0)
+				base_power += pw * (1.0 + 0.6 * tb)
+				gen_max += pw * (1.0 + 1.1 * tb)
+				turbo_heat += pw
+				rev = maxf(rev, Parts.val(id, g, "rev"))
+		if Parts.T[id].cat == 4:
+			p.gd = Parts.gun(id, g)
+			if not p.has("mag"):
+				p.mag = {"turret": 10, "auto": 200, "mg": 1500}.get(id, 0)
 			guns.append(p)
-	mass = m
-	center_of_mass = com
-	inertia = inert
+	cooling = turbo_heat * 1.25 + rad
+	if wa > 0.0:
+		wing_ar = clampf(4.0 * wx * wx / wa, 1.0, 20.0)
+	var nw := wheels.size()
 	half_gauge = 0.5
-	var nw := 0
-	for w in wheels:
-		half_gauge = maxf(half_gauge, absf(w.pos.x - com.x))
-		nw += 1
+	vmax = 30.0
 	for w in wheels: # подвеска подбирается под массу: статическая осадка около 15 см
-		w.k = m * 9.8 / (nw * 0.15)
-		w.c = 2.0 * 0.55 * sqrt(w.k * m / nw)
+		half_gauge = maxf(half_gauge, absf(w.pos.x - com.x))
+		w.k = mass * 9.8 / (nw * minf(0.15, w.trav * 0.45)) * Parts.val(w.id, w.g, "k")
+		w.c = 2.0 * Parts.val(w.id, w.g, "c") * sqrt(w.k * mass / nw)
+		if w.id == "track":
+			vmax = 19.0
+	if box != null:
+		vmax = box.amt / 3.6
 	_calc_drag()
 	for t in tracks:
 		t.queue_free()
@@ -204,6 +333,133 @@ func _rebuild() -> void:
 		if w.id == "track":
 			tn[w.cell] = w.node
 	tracks = Track.build_all(tn, mounted)
+	_sum_fuel()
+
+func _sum_fuel() -> void:
+	fuel = 0.0
+	for p in parts:
+		fuel += p.get("tank", 0.0)
+		if p.mod == "fuel":
+			fuel += p.amt
+
+## Забирает литры сначала из больших баков, потом из расходных бачков.
+func _burn(l: float) -> void:
+	for stage in 2:
+		for p in parts:
+			if l <= 0.0:
+				return
+			if stage == 0 and p.mod == "fuel" and p.amt > 0.0:
+				var q := minf(l, p.amt)
+				p.amt -= q
+				l -= q
+			elif stage == 1 and p.get("tank", 0.0) > 0.0:
+				var q := minf(l, p.tank)
+				p.tank -= q
+				l -= q
+
+## Топливо, температура, пожар, ремонт.
+func _systems(dt: float) -> void:
+	var has := fuel > 0.05 or god
+	var hot := clampf((temp - 110.0) / 25.0, 0.0, 0.75)
+	power = base_power * (1.0 - hot) if has else 0.0
+	var use := base_power * (0.05 + 0.95 * load_now) * 2.4e-7 # л/с: ~205 г/кВт·ч, ускорено вчетверо
+	for p in thrusters:
+		use += p.pw * p.spool * 2.8e-7 if p.id == "prop" else p.thr * p.spool * 2.6e-5 * (2.2 if p.ab and p.spool > 0.95 else 1.0)
+	for p in rotors:
+		use += p.pw * collective * 3.2e-7
+	if has and not god and power + thrusters.size() + rotors.size() > 0:
+		_burn(use * dt)
+	if base_power > 0.0 and is_inside_tree():
+		var eq := 25.0 + 75.0 * gen_max * (0.12 + 0.88 * load_now) / (cooling * (1.0 + 0.01 * minf(absf(speed), 40.0)))
+		if in_water: eq -= 25.0
+		temp = lerpf(temp, eq, dt / 18.0)
+	fuel_t += dt
+	if fuel_t > 1.0:
+		fuel_t = 0.0
+		_mass_props()
+		_sum_fuel()
+		if temp > 128.0 and not god:
+			for p in parts:
+				if p.id in ["diesel", "motor"]:
+					p.hp -= 3.0
+			note.emit("Мотор перегрет! Сбавь газ или добавь радиатор")
+			_rebuild()
+		if fuel <= 0.05 and not god:
+			note.emit("Топливо кончилось")
+		if crew > 0: # экипаж понемногу чинит
+			for p in parts:
+				p.hp = minf(p.hp + 1.5 * crew, 100.0)
+	if fire_t > 0.0:
+		fire_t -= dt
+		if fx and randf() < dt * 14.0:
+			fx.fire(to_global(com + Vector3(randf_range(-1, 1), 0.6, randf_range(-1, 2))), radius * 0.16)
+		for p in parts:
+			if p.mod == "fire" and p.amt >= 1.0 and fire_t < 11.0:
+				p.amt -= 1.0
+				fire_t = 0.0
+				note.emit("Пожар потушен")
+				break
+		if in_water and global_position.y < -0.8:
+			fire_t = 0.0
+		if randf() < dt * 1.2 and not god:
+			var p: Dictionary = parts.pick_random()
+			_hurt(p, 14.0)
+
+## Урон детали; возвращает true, если она уничтожена.
+func _hurt(p: Dictionary, d: float) -> bool:
+	if god or not p.alive:
+		return false
+	p.hp -= d
+	if p.hp > 0.0:
+		return false
+	p.alive = false
+	dead.append(p)
+	return true
+
+var dead: Array = []
+
+## Снаряд попал в машину: идём по его пути и пробиваем детали одну за другой.
+func take_hit(at: Vector3, dir: Vector3, gd: Dictionary, pen: float, normal: Vector3) -> void:
+	var l := to_local(at)
+	var d := (dir * global_basis).normalized()
+	var cs := maxf(absf(dir.normalized().dot(normal)), 0.12)
+	var seen := {}
+	var first := true
+	for i in 60:
+		var q := Vector3i((l + d * (0.05 + i * 0.12)).round())
+		if not by_cell.has(q):
+			continue
+		var p: Dictionary = by_cell[q]
+		if seen.has(p) or not p.alive:
+			continue
+		seen[p] = true
+		var a := Parts.armor_mm(p.id, p.g) / (cs if first else 1.0)
+		if first and cs < 0.3 and a > gd.cal * 0.4 and not gd.get("heat", false):
+			note.emit("Рикошет от нашей брони!")
+			return
+		if pen < a:
+			if first:
+				note.emit("Броня выдержала: %d мм против %d мм" % [int(a), int(pen)])
+				if gd.boom > 3.0: _hurt(p, 12.0)
+			return
+		pen -= a
+		var dm: float = gd.dmg * randf_range(0.5, 1.0) * (1.0 if first else 0.7)
+		if first:
+			note.emit("Нас пробили: %s" % Parts.T[p.id].name)
+		first = false
+		_hurt(p, dm)
+		if p.mod == "fuel" and p.amt > 5.0 and randf() < 0.55:
+			fire_t = 14.0
+			note.emit("Пробит бак — ПОЖАР!")
+		elif p.mod == "ammo" and p.amt > 1.0 and randf() < 0.45:
+			note.emit("ДЕТОНАЦИЯ боеукладки!")
+			p.amt = 0.0
+			if fx: fx.explode.call_deferred(to_global(p.pos), 7.0, 0.0)
+			for o in parts:
+				if (o.pos - p.pos).length() < 2.6: _hurt(o, randf_range(60, 160))
+		elif p.id in ["diesel", "motor"]:
+			note.emit("Повреждён двигатель")
+			fire_t = maxf(fire_t, 12.0 if randf() < 0.3 else 0.0)
 
 ## Сопротивление воздуха по силуэту: важно, что стоит первым в каждом столбце.
 func _calc_drag() -> void:
@@ -229,7 +485,8 @@ func _calc_drag() -> void:
 	drag_area = Vector3.ZERO
 	drag_pos = Vector3.ZERO
 	for k in front:
-		drag_area.z += Parts.T[by_cell[front[k]].id].cd * 0.7 + 0.12
+		var fp: Dictionary = by_cell[front[k]]
+		drag_area.z += (Parts.T[fp.id].cd * 0.7 + 0.12) * clampf(fp.size.x * fp.size.y, 0.03, 1.2)
 	for k in sx:
 		drag_area.x += 0.9
 		drag_pos += Vector3(0, k.y, k.x)
@@ -251,6 +508,10 @@ func _physics_process(dt: float) -> void:
 		return
 	time += dt
 	_handle_damage()
+	if not dead.is_empty():
+		var dd := dead.duplicate()
+		dead.clear()
+		_remove(dd, true)
 	if parts.is_empty():
 		return
 	var b := global_basis
@@ -261,6 +522,11 @@ func _physics_process(dt: float) -> void:
 	acc_f = lerpf(acc_f, acc.dot(fwd) * signf(speed), 0.04)
 	prev_v = linear_velocity
 	prev_w = angular_velocity
+	_systems(dt)
+	if gyro > 0.0:
+		var gt := -(angular_velocity * b) * inertia * 3.0
+		apply_torque(b * Vector3(clampf(gt.x, -gyro, gyro), 0, clampf(gt.z, -gyro, gyro)))
+	wind_v = world.wind(global_position) if world else Vector3.ZERO
 	var rho := RHO0 * exp(-maxf(global_position.y, 0.0) / 8500.0)
 	_ground(dt)
 	_water(dt)
@@ -289,9 +555,20 @@ func _ground(dt: float) -> void:
 	for w in wheels:
 		var top := to_global(w.pos)
 		var ln: float = w.r + w.trav
-		var q := PhysicsRayQueryParameters3D.create(top, top - up * ln, 5)
-		var hit := space.intersect_ray(q)
-		w.hit = not hit.is_empty() and hit.normal.dot(up) > 0.2
+		# три луча повторяют окружность колеса, поэтому оно накатывается на препятствие, а не прыгает
+		var hit := {}
+		var best := 0.0
+		for i in 3:
+			var dx: float = [0.0, 0.72, -0.72][i] * w.r
+			var cut: float = w.r - sqrt(w.r * w.r - dx * dx)
+			var o := top + fwd * dx
+			var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(o, o - up * (ln - cut), 5))
+			if h and h.normal.dot(up) > 0.2:
+				var cp: float = ln - cut - o.distance_to(h.position)
+				if cp > best:
+					best = cp
+					hit = h
+		w.hit = best > 0.0
 		w.n = 0.0
 		if not w.hit:
 			w.comp = 0.0
@@ -299,43 +576,51 @@ func _ground(dt: float) -> void:
 			w.node.get_node("wheel").position.y = lerpf(w.node.get_node("wheel").position.y, -w.trav, 0.1)
 			continue
 		on_ground = true
-		var comp: float = ln - top.distance_to(hit.position)
+		var comp := best
 		w.pt = hit.position
 		w.nrm = hit.normal
+		var soft: float = world.soft(hit.position, hit.collider) if world else 0.0
 		w.mu = world.grip(hit.position, hit.collider) if world else 0.8
+		if w.id != "track":
+			w.mu *= [1.0, lerpf(1.12, 0.72, soft), lerpf(0.88, 1.18, soft)][w.tyre]
+			w.mu *= clampf(1.12 - 0.12 * w.n / (w.w * w.r * 90000.0), 0.7, 1.12) # перегруженная шина держит хуже
+		# мягкий грунт: чем выше давление на него, тем глубже колея и больше сопротивление
+		var prs: float = w.n / (w.w * (1.0 if w.id == "track" else w.r * 0.7)) / 100000.0
+		w.roll = (0.035 if w.id == "track" else 0.012) + soft * minf(0.035 * prs, 0.22)
+		w.soft = soft
 		var vup := _pv(hit.position).dot(up)
 		var f: float = w.k * comp - w.c * vup
 		if comp > w.trav: # отбойник подвески
 			f += w.k * 6.0 * (comp - w.trav)
-		w.n = clampf(f, 0.0, w.k * w.trav * 5.0)
+		w.n = clampf(f, 0.0, w.k * w.trav * 5.0) if comp > 0.0 else 0.0
 		w.comp = comp
 		w.node.get_node("wheel").position.y = -(ln - minf(comp, w.trav + 0.1) - w.r)
 		total_n += w.n
-		if w.id != "gear":
+		if w.drv:
 			drv_n += w.n
 		if w.id == "track":
 			has_track = true
 			side_n[0 if w.pos.x < com.x else 1] += w.n
 	# Коробка передач и мотор
-	var vmax := 19.0 if wheels.any(func(p): return p.id == "track") else 30.0
 	var av := absf(speed)
 	var want := signf(drive)
 	var opposite := want != 0.0 and speed * want < -0.8
 	shift_t = maxf(shift_t - dt, 0.0)
-	var top_v: float = GEARS[gear] * vmax
+	var top_v: float = gears[gear] * vmax
 	var r := av / top_v
 	if shift_t <= 0.0 and on_ground:
 		# вверх — только если тяги следующей передачи хватит, чтобы не терять скорость (важно на подъёме)
 		var pull := minf(power * 0.8 / top_v, total_n * 0.85) / mass
-		if r > 0.95 and gear < (5 if speed > 0 else 1) and acc_f > pull * (1.0 - GEARS[gear] / GEARS[gear + 1]):
+		if r > 0.95 and gear < (5 if speed > 0 else 1) and acc_f > pull * (1.0 - gears[gear] / gears[gear + 1]):
 			gear += 1
 			shift_t = 0.25
-		elif gear > 0 and (av < GEARS[gear - 1] * vmax * 0.7 or (acc_f < -0.1 and av < GEARS[gear - 1] * vmax * 0.93)):
+		elif gear > 0 and (av < gears[gear - 1] * vmax * 0.7 or (acc_f < -0.1 and av < gears[gear - 1] * vmax * 0.93)):
 			gear -= 1
 	var eng := clampf(r, 0.3, 1.1)
 	if power <= 0.0:
 		eng = 0.0
-	rpm = lerpf(rpm, eng * 2200.0 if (absf(drive) > 0.05 or av > 1.0) else (700.0 if power > 0.0 else 0.0), dt * 6.0)
+	rpm = lerpf(rpm, eng * rev if (absf(drive) > 0.05 or av > 1.0) else (rev * 0.3 if power > 0.0 else 0.0), dt * 6.0)
+	load_now = lerpf(load_now, maxf(absf(drive), absf(turn) * 0.5 if kind == "ground" else 0.0) if power > 0.0 else 0.0, dt * 2.0)
 	var curve := 1.2 - 0.2 * eng if eng < 1.0 else maxf(0.0, 1.0 - (eng - 1.0) * 12.0)
 	var f_drive := 0.0
 	if not opposite and shift_t <= 0.0:
@@ -357,11 +642,13 @@ func _ground(dt: float) -> void:
 			_spin_wheel(w, w.spin * dt)
 			continue
 		var f_dir := fwd
-		if w.id == "wheel_s" or (w.id == "gear" and (w.pos.z - com.z) * _gear_sign() > 0.4):
-			var a := -steer * deg_to_rad(32.0) / (1.0 + av * av / 220.0)
+		var sa: float = w.str if w.id != "gear" else deg_to_rad(32.0)
+		w.sa = 0.0
+		if (sa != 0.0 and w.id != "gear") or (w.id == "gear" and (w.pos.z - com.z) * _gear_sign() > 0.4):
+			var a := -steer * sa / (1.0 + av * av / 220.0)
 			a *= -1.0 if w.pos.z > com.z else 1.0 # задние колёса рулят в противофазе
 			f_dir = fwd.rotated(up, a)
-			w.node.get_node("wheel").rotation.y = a
+			w.sa = a
 		var nr: Vector3 = w.nrm
 		f_dir = (f_dir - nr * f_dir.dot(nr)).normalized()
 		var s_dir := f_dir.cross(nr)
@@ -380,14 +667,14 @@ func _ground(dt: float) -> void:
 			fl = -(kz * z.x + cz * vl)
 		else:
 			z.x = 0.0
-			if w.id != "gear" and drv_n > 0.0:
+			if w.drv and drv_n > 0.0:
 				fl = f_drive * w.n / drv_n
 			if w.id == "track":
 				var sd := 0 if w.pos.x < com.x else 1
 				if side_n[sd] > 0.0:
 					fl += f_yaw * (1.0 if sd == 1 else -1.0) * w.n / side_n[sd]
-			fl -= clampf(vl * 4.0, -1.0, 1.0) * w.n * (0.045 if w.id == "track" else 0.015) # сопротивление качению
-		var lim: float = w.mu * w.n * (1.0 if w.id != "track" else 1.05)
+			fl -= clampf(vl * 4.0, -1.0, 1.0) * w.n * w.roll # сопротивление качению и колея
+		var lim: float = w.mu * w.n * (1.0 if w.id != "track" else 0.9 + 0.25 * w.w)
 		var lat := lerpf(0.75, 0.32, absf(steer)) if w.id == "track" else 1.0 # вбок гусеница срезает грунт и держит хуже
 		var ft := Vector2(fl, fs / lat)
 		var slip := 0.0
@@ -418,20 +705,26 @@ func _gear_sign() -> float: # какие колёса шасси рулят: о�
 
 func _spin_wheel(w: Dictionary, a: float) -> void:
 	if in_view:
-		w.node.get_node("wheel").rotate_object_local(Vector3.RIGHT, -a)
+		w.ang = fposmod(w.ang + a, TAU)
+		w.node.get_node("wheel").basis = (Basis(Vector3.UP, w.get("sa", 0.0)) * Basis(Vector3.RIGHT, -w.ang)).scaled_local(w.scl)
 
 func _water(_dt: float) -> void:
 	in_water = false
-	if global_position.y > radius + 1.0:
+	if global_position.y > radius + 1.5:
 		return
 	for p in parts:
 		var at := to_global(p.pos)
-		var sub := clampf(0.5 - at.y, 0.0, 1.0) # доля под водой (уровень воды y = 0)
+		var wl: float = world.wave(at.x, at.z) if world else 0.0
+		var sub := clampf(0.5 + wl - at.y, 0.0, 1.0) # доля под водой с учётом волны
 		if sub <= 0.0:
 			continue
 		in_water = true
 		var v := _pv(at)
-		var vol: float = Parts.T[p.id].vol
+		var vol := Parts.volume(p.id, p.g)
+		if p.mod == "foam":
+			vol = maxf(vol, 0.95 * p.amt / 100.0)
+		elif p.hp < 50.0: # пробоина: отсек заливает
+			vol *= 0.25
 		var f := Vector3.UP * 1000.0 * 9.8 * vol * sub
 		var lv := v * global_basis # вдоль корпуса вода обтекает легче, чем поперёк
 		var k := Vector3(260, 420, 6) * sub * clampf(vol, 0.15, 1.0)
@@ -443,12 +736,12 @@ func _water(_dt: float) -> void:
 		_force(f + global_basis * df, at)
 	for p in screws:
 		var at := to_global(p.pos)
-		var wet := clampf((0.5 - at.y) / 0.4, 0.0, 1.0) # лопасти чуть ниже центра детали
+		var wet := clampf((0.5 + (world.wave(at.x, at.z) if world else 0.0) - at.y) / 0.4, 0.0, 1.0) # лопасти чуть ниже центра детали
 		if wet <= 0.0:
 			p.spin = lerpf(p.get("spin", 0.0), 0.0, 0.02)
 			continue
 		var pw := power * 0.55 / screws.size()
-		var t0 := pow(pw * pw * 2.0 * 1000.0 * 0.4, 1.0 / 3.0) * 0.8
+		var t0: float = pow(pw * pw * 2.0 * 1000.0 * p.disc, 1.0 / 3.0) * 0.8 * p.sol
 		var t := in_y * t0 / (1.0 + absf(speed) * t0 / maxf(pw, 1.0)) if kind == "ground" else 0.0
 		var dir := (-global_basis.z).rotated(global_basis.y, in_x * 0.55 * (1.0 if p.pos.z > com.z else -1.0))
 		# руль работает и от набегающего потока
@@ -457,10 +750,10 @@ func _water(_dt: float) -> void:
 		p.spin = in_y * 40.0
 
 ## Коэффициенты подъёмной силы и сопротивления с учётом срыва потока.
-static func coeffs(a: float, slope: float, cd0: float, ar: float) -> Vector2:
+static func coeffs(a: float, slope: float, cd0: float, ar: float, st := 0.27) -> Vector2:
 	var cl := slope * a
 	var cd := cd0 + cl * cl / (PI * ar * 0.8)
-	var s := smoothstep(0.27, 0.40, absf(a)) # срыв от 15° до 23°
+	var s := smoothstep(st, st + 0.13, absf(a)) # срыв от 15° до 23°
 	if s > 0.0:
 		cl = lerpf(cl, 1.1 * sin(2.0 * a), s)
 		cd = lerpf(cd, 0.03 + 1.8 * sin(a) * sin(a), s)
@@ -468,10 +761,14 @@ static func coeffs(a: float, slope: float, cd0: float, ar: float) -> Vector2:
 
 func _air(dt: float, rho: float) -> void:
 	var b := global_basis
-	var lv := linear_velocity * b
+	var rel := linear_velocity - wind_v
+	var lv := rel * b
+	mach = lv.length() / 335.0
+	# волновой кризис: у скорости звука сопротивление резко растёт
+	var wave := 1.0 + 2.2 * smoothstep(0.78, 1.05, mach) - 0.9 * smoothstep(1.1, 1.9, mach)
 	var air := lv.length()
 	# Корпус
-	var fd := -0.5 * rho * Vector3(drag_area.x * absf(lv.x) * lv.x, drag_area.y * absf(lv.y) * lv.y, drag_area.z * absf(lv.z) * lv.z)
+	var fd := -0.5 * rho * Vector3(drag_area.x * absf(lv.x) * lv.x, drag_area.y * absf(lv.y) * lv.y, drag_area.z * wave * absf(lv.z) * lv.z)
 	_force(b * Vector3(fd.x, fd.y, 0), to_global(Vector3(com.x, drag_pos.y, drag_pos.z)))
 	_force(b * Vector3(0, 0, fd.z), to_global(com))
 	aoa = rad_to_deg(atan2(-lv.y, -lv.z)) if air > 8.0 else 0.0
@@ -505,70 +802,110 @@ func _air(dt: float, rho: float) -> void:
 		ail = 0.0
 		ele = 0.0
 	stalled = false
+	flap_pos = move_toward(flap_pos, 1.0 if flaps else 0.0, dt * 0.4)
+	var gh: float = global_position.y - (world.height(global_position.x, global_position.z) if world and global_position.y < 200.0 else -1000.0)
+	var geff := 1.0 - 0.45 * exp(-maxf(gh, 0.0) / 4.0) # экран земли уменьшает индуктивное сопротивление
+	var cl_sum := 0.0
+	var cl_n := 0.0
+	var wash := 2.0 * wing_cl / (PI * wing_ar) # скос потока за крылом
+	var broken := []
 	for p in aero:
 		var c := to_global(p.pos)
-		var v := _pv(c) * b
+		var fr: Basis = p.fr
+		var v := ((_pv(c) - wind_v) * b) * fr
 		var vf := -v.z
-		var slope := 4.6
-		var def := 0.0
-		var area := 6.0
-		var cd0 := 0.012
-		var ar := 7.0
+		# обдув винтом: рули за винтом работают даже на месте
+		for t in thrusters:
+			if t.id == "prop" and t.pos.z < p.pos.z and absf(t.pos.y - p.pos.y) < 1.5 and absf(t.pos.x - p.pos.x) < 1.6:
+				vf += t.get("slip", 0.0)
 		var fin: bool = p.id == "fin"
 		var vn := v.x if fin else v.y
+		var ar := wing_ar if p.id == "wing" else 3.0
+		var cosw: float = cos(p.swp)
+		var slope := TAU / (1.0 + 2.0 / ar) * cosw * (0.95 if p.id == "wing" else 0.9)
+		if mach < 0.95: slope /= sqrt(1.0 - minf(mach * mach, 0.6)) # сжимаемость
+		var cd0: float = 0.004 + 0.066 * p.thk
+		var mdd: float = 0.9 - p.thk + 0.35 * (1.0 - cosw) * 2.0
+		cd0 += 0.09 * smoothstep(mdd, mdd + 0.2, mach) * cosw
+		var st: float = 0.19 + 0.65 * p.thk + 0.25 * (1.0 - cosw)
+		var def: float = p.inc
 		if p.id == "wing":
-			def = 0.045 + ail * 0.2 * (-1.0 if p.pos.x > com.x else 1.0) * clampf((absf(p.pos.x) - 1.0) / 3.0, 0.25, 1.0)
-			_flap(p, def - 0.045)
+			var sd := -1.0 if p.pos.x > com.x else 1.0
+			var arm := clampf((absf(p.pos.x) - 1.0) / 3.0, 0.25, 1.0)
+			def += p.cam + ail * p.defl * sd * arm + 0.24 * flap_pos * p.flp
+			cd0 += 0.07 * flap_pos * p.flp
+			_flap(p, ail * p.defl * sd * arm)
 		else:
-			slope = 3.4
-			area = 2.0
-			ar = 3.0
 			var behind := 1.0 if p.pos.z > com.z else -1.0
-			def = (-rud if fin else -ele) * 0.32 * behind
-			if not fin:
-				def -= 0.02 * behind # установочный угол хвоста: балансирует профиль крыла
-			_flap(p, def)
+			var u: float = (-rud if fin else -ele) * p.defl * behind
+			def += u
+			if not fin and p.pos.z > wing_z: def -= wash
+			_flap(p, u)
 		var v2 := vf * vf + vn * vn
 		if v2 < 1.0:
 			continue
 		var a := atan2(-vn, vf)
-		if p.id == "wing" and absf(a) > 0.33 and v2 > 200.0:
+		if p.id == "wing" and absf(a) > st + 0.05 and v2 > 200.0:
 			stalled = true
-		var cf := coeffs(a + def, slope, cd0, ar)
+		var cf := coeffs(a + def, slope, cd0, ar / geff, st + 0.05 * float(p.id == "wing") + absf(def) * 0.5)
+		if p.id == "wing":
+			cl_sum += cf.x * p.area
+			cl_n += p.area
+			wing_z = p.pos.z
 		var vm := sqrt(v2)
-		var qs := 0.5 * rho * v2 * area
+		var qs: float = 0.5 * rho * v2 * p.area
 		var lf := qs * (cf.x * -vn / vm - cf.y * vf / vm)
 		var ln := qs * (cf.x * vf / vm - cf.y * vn / vm)
-		# ограничение для устойчивости расчёта на больших скоростях
 		ln = clampf(ln, -mass * 150.0, mass * 150.0)
-		var f := Vector3(ln, 0, -lf) if fin else Vector3(0, ln, -lf)
-		_force(b * f, to_global(p.pos + Vector3(0, 0, -0.45 if p.id == "wing" else -0.2)))
+		# прочность: перегруженное крыло отрывается
+		p.over = p.over + dt if absf(ln) > p.lmax else 0.0
+		if p.over > 0.15 and not god:
+			broken.append(p)
+		var f := fr * (Vector3(ln, 0, -lf) if fin else Vector3(0, ln, -lf))
+		_force(b * f, to_global(p.ac))
+	if cl_n > 0.0:
+		wing_cl = lerpf(wing_cl, cl_sum / cl_n, 0.2)
+	if not broken.is_empty():
+		note.emit("Перегрузка! Крыло не выдержало")
+		for p in broken: p.alive = false
+		dead.append_array(broken)
 	# Винты и реактивные двигатели
 	for p in thrusters:
 		var cmd := throttle if kind != "ground" else maxf(in_y, 0.0)
+		if fuel <= 0.05 and not god: cmd = 0.0
 		p.spool = move_toward(p.spool, cmd, dt * (0.35 if p.id == "jet" else 0.9))
 		var dir: Vector3 = b * (p.basis * Vector3.FORWARD)
-		var va := linear_velocity.dot(dir)
+		var va := rel.dot(dir)
 		var t := 0.0
 		if p.id == "prop":
-			var pw: float = 900000.0 * p.spool * rho / RHO0
-			var t0 := pow(pw * pw * 2.0 * rho * 7.0, 1.0 / 3.0) * 0.75
-			t = t0 / (1.0 + maxf(va, 0.0) * t0 / maxf(pw * 0.82, 1.0))
+			var pw: float = p.pw * p.spool * rho / RHO0
+			# мелкий шаг хорош на старте, крупный — на скорости
+			var t0: float = pow(pw * pw * 2.0 * rho * p.disc, 1.0 / 3.0) * lerpf(0.9, 0.6, p.pch) * p.sol
+			var vs := lerpf(70.0, 230.0, p.pch)
+			var eta := 0.84 * (1.0 - smoothstep(vs * 0.7, vs * 1.3, va))
+			t = t0 / (1.0 + maxf(va, 0.0) * t0 / maxf(pw * eta, 1.0))
+			p.slip = sqrt(maxf(va, 0.0) ** 2 + 2.0 * t / (rho * p.disc)) - maxf(va, 0.0)
+			# гироскопический момент винта: рывок по тангажу уводит нос вбок
+			var gy: Vector3 = dir * p.disc * 9.0 * p.spool
+			apply_torque(gy.cross(angular_velocity) * -1.0)
 			apply_torque(dir * -pw / 230.0) # реактивный момент винта
 			p.spin = 10.0 + p.spool * 60.0
 		else:
-			t = 40000.0 * p.spool * rho / RHO0 * (1.0 - clampf(va / 900.0, 0.0, 0.5))
+			var burn: bool = p.ab and p.spool > 0.95
+			t = p.thr * p.spool * rho / RHO0 * (1.0 - clampf(va / 900.0, 0.0, 0.5)) * (1.55 if burn else 1.0)
 			var fl: Node3D = p.node.get_node("flame")
 			fl.visible = p.spool > 0.1
-			fl.scale = Vector3(1, 1, p.spool * randf_range(1.4, 2.0) + 0.05)
+			fl.scale = Vector3(1, 1, p.spool * randf_range(1.4, 2.0) * (2.2 if burn else 1.0) + 0.05)
 		if to_global(p.pos).y > 0.0:
 			_force(dir * t, to_global(p.pos))
 
 func _flap(p: Dictionary, a: float) -> void:
 	if in_view:
-		var n: Node3D = p.node.get_node("flap")
-		if p.id == "fin": n.rotation.y = a * 1.5
-		else: n.rotation.x = a * 1.5
+		var n: Node3D = p.node.get_node("h/flap")
+		n.basis = n.get_meta("rest") * Basis(Vector3.RIGHT, (a if p.id != "fin" else -a) * 1.6)
+		if p.id == "wing":
+			var f: Node3D = p.node.get_node("h/fl2")
+			f.basis = f.get_meta("rest") * Basis(Vector3.RIGHT, flap_pos * p.flp * 0.7)
 
 func _heli(dt: float, rho: float) -> void:
 	var b := global_basis
@@ -580,7 +917,14 @@ func _heli(dt: float, rho: float) -> void:
 		var h: float = global_position.y - (world.height(global_position.x, global_position.z) if world else 0.0)
 		ge = 1.0 + 0.15 * exp(-maxf(h, 0.0) / 5.0) # воздушная подушка у земли
 	var hs := Vector2(linear_velocity.x, linear_velocity.z).length()
-	var tmax := 72000.0 * (rho / RHO0) * ge * (1.0 + 0.2 * clampf(hs / 25.0, 0, 1))
+	var tmax := 0.0
+	# вихревое кольцо: быстрый спуск без поступательной скорости срывает тягу
+	vrs = smoothstep(6.0, 11.0, -linear_velocity.y) * (1.0 - smoothstep(6.0, 14.0, hs))
+	for p in rotors:
+		var pw: float = p.pw * (1.0 if fuel > 0.05 or god else 0.12)
+		var t1: float = pow(pw * pw * 2.0 * RHO0 * PI * p.rad * p.rad, 1.0 / 3.0) * 0.71 * p.sol
+		tmax += t1 / n
+	tmax *= (rho / RHO0) * ge * (1.0 + 0.2 * clampf(hs / 25.0, 0, 1)) * (1.0 - 0.45 * vrs) * (1.0 - 0.5 * smoothstep(75.0, 110.0, hs))
 	var lw := angular_velocity * b
 	var pitch := asin(clampf(-b.z.y, -1, 1))
 	var bank := atan2(-b.x.y, b.y.y)
@@ -590,7 +934,7 @@ func _heli(dt: float, rho: float) -> void:
 			target = 0.0
 		else:
 			var up := maxf(b.y.y, 0.5)
-			target = mass * (9.8 + 1.6 * (in_lift * 8.0 - linear_velocity.y)) / up / (tmax * n)
+			target = mass * (9.8 + 1.6 * ((in_lift * 8.0 if in_lift > 0.0 else in_lift * 5.0) - linear_velocity.y)) / up / (tmax * n)
 	else:
 		throttle = clampf(throttle + in_lift * dt * 0.4, 0.0, 1.0)
 		target = throttle
@@ -626,8 +970,8 @@ func _heli(dt: float, rho: float) -> void:
 		var at := to_global(p.pos + Vector3.UP * 0.7)
 		var tilt := Vector3(tq.z / -lim, 0, tq.x / lim) * 0.08 # наклон диска в сторону ручки
 		_force((b * (Vector3.UP + tilt)).normalized() * trust, at)
-		_force(-(linear_velocity - b.y * linear_velocity.dot(b.y)) * 65.0 * (0.3 + collective), at)
-		react += (1.0 if i % 2 == 0 else -1.0) * pow(collective, 1.5) * 2000000.0 / 27.0
+		_force(-(linear_velocity - wind_v - b.y * linear_velocity.dot(b.y)) * 65.0 * (0.3 + collective), at)
+		react += (1.0 if i % 2 == 0 else -1.0) * pow(collective, 1.5) * p.pw / (162.0 / p.rad)
 		p.spin = 6.0 + collective * 22.0
 	if n > 1: # разница шагов несущих винтов даёт поворот
 		tq.y = clampf(inertia.y * (-in_yaw * 0.9 - lw.y) * 3.0, -20000.0 * n, 20000.0 * n)
@@ -639,7 +983,7 @@ func _heli(dt: float, rho: float) -> void:
 			continue
 		var need := -react + inertia.y * (-in_yaw * (0.9 if assist else 1.4) - lw.y) * (3.0 if assist else 1.0)
 		# сила вбок F.x на плече arm по z даёт момент arm * F.x вокруг вертикали
-		var f := clampf(need / arm / tails.size(), -20000.0, 20000.0)
+		var f := clampf(need / arm / tails.size(), -p.fmax, p.fmax)
 		tail_fx += f
 		_force(b.x * f, to_global(p.pos))
 		p.spin = 90.0
@@ -655,47 +999,73 @@ func _weapons(dt: float) -> void:
 			recoil.remove_at(i)
 	ammo = {}
 	reload_left = 0.0
+	var racks := 0.0
+	for p in parts:
+		if p.mod == "ammo": racks += p.amt
 	var dropped = null
 	for g in guns:
 		if g.has("rounds"):
 			ammo["Ракеты"] = ammo.get("Ракеты", 0) + g.rounds
 		if g.id == "bomb":
 			ammo["Бомбы"] = ammo.get("Бомбы", 0) + 1
-		var gd: Dictionary = Parts.GUNS[g.id]
+		var gd: Dictionary = g.gd
 		g.cool = maxf(g.get("cool", 0.0) - dt, 0.0)
 		if g.id == "turret":
-			reload_left = maxf(reload_left, g.cool)
+			if g.cool >= reload_left:
+				reload_left = g.cool
+				reload_full = g.gd.reload * _crew_k()
+			ammo["Снаряды"] = ammo.get("Снаряды", int(racks)) + g.mag
+		elif g.id == "auto":
+			ammo["Автопушка"] = ammo.get("Автопушка", int(racks * 12)) + g.mag
 		if g.id in ["turret", "auto"]:
 			_aim_turret(g, gd, dt)
 		if (g.id in ["rockets", "bomb"] and not fire2) or (not g.id in ["rockets", "bomb"] and not fire1) or g.cool > 0.0:
 			continue
+		if g.has("mag") and not g.id in ["rockets", "bomb"] and not god:
+			if g.mag > 0:
+				g.mag -= 1
+			elif not _take_round(1.0 if g.id == "turret" else (0.08 if g.id == "auto" else 0.005)):
+				g.cool = 1.0
+				note.emit("Боеприпасы кончились")
+				continue
 		if g.has("rounds"):
 			if g.rounds <= 0:
 				continue
 			g.rounds -= 1
+			g.mass0 -= 25.0 * pow(gd.cal / 80.0, 2.5)
 		if g.id == "bomb":
 			if dropped != null or gun_t.get("bomb", 0.0) > time:
 				continue
 			dropped = g
 			gun_t.bomb = time + 0.4
-		g.cool = gd.reload
+		g.cool = gd.reload * (_crew_k() if g.id == "turret" else 1.0)
 		var m := muzzle(g)
 		if fx:
-			fx.shoot(g.id, m.origin, -m.basis.z * gd.v + _pv(m.origin), self)
-		var imp: float = gd.m * gd.v + gd.gas
+			fx.shoot(g.id, gd, m.origin, -m.basis.z * gd.v + _pv(m.origin), self)
+		var imp: float = gd.m * gd.v + gd.gas * (1.0 - 1.4 * gd.get("brake", 0.0))
 		if imp > 0.0 and g.id != "rockets":
 			var tt := 0.25 if g.id == "turret" else 0.03
 			recoil.append({f = (m.basis.z * global_basis) * imp / tt, at = to_local(m.origin + m.basis.z * gd.tip), t = tt})
 	if dropped != null:
 		_remove([dropped], false)
 
+func _crew_k() -> float:
+	return 1.0 / (1.0 + 0.2 * mini(crew, 3))
+
+func _take_round(q: float) -> bool:
+	for p in parts:
+		if p.mod == "ammo" and p.amt >= q:
+			p.amt -= q
+			return true
+	return false
+
 ## Положение и направление ствола (-Z).
 func muzzle(g: Dictionary) -> Transform3D:
-	var gd: Dictionary = Parts.GUNS[g.id]
+	var gd: Dictionary = g.gd
 	if g.id in ["turret", "auto"]:
 		var pt: Node3D = g.node.get_node("yaw/pitch")
 		var tr := pt.global_transform.orthonormalized()
-		return Transform3D(tr.basis, tr * Vector3(0, 0, -(gd.tip - 1.0)))
+		return Transform3D(tr.basis, tr * Vector3(0, 0, -(gd.tip - (1.2 if g.id == "turret" else 0.3))))
 	var bs: Basis = (global_basis * g.basis).orthonormalized()
 	return Transform3D(bs, to_global(g.pos) - bs.z * gd.tip)
 
@@ -713,9 +1083,9 @@ func _aim_turret(g: Dictionary, gd: Dictionary, dt: float) -> void:
 	var l := to * global_basis
 	var ty := atan2(-l.x, -l.z)
 	var tp := atan2(l.y, Vector2(l.x, l.z).length())
-	var rate := 0.6 if g.id == "turret" else 1.6
+	var rate := deg_to_rad(Parts.val(g.id, g.g, "spd"))
 	y.rotation.y += clampf(angle_difference(y.rotation.y, ty), -rate * dt, rate * dt)
-	pt.rotation.x = move_toward(pt.rotation.x, clampf(tp, deg_to_rad(-7), deg_to_rad(18 if g.id == "turret" else 60)), rate * 0.7 * dt)
+	pt.rotation.x = move_toward(pt.rotation.x, clampf(tp, deg_to_rad(-7), deg_to_rad(Parts.val(g.id, g.g, "elv"))), rate * 0.7 * dt)
 
 # ---------- Разрушение ----------
 
@@ -739,10 +1109,13 @@ func _handle_damage() -> void:
 		var reach := (h[1] as float) / 14.0
 		for p in parts:
 			var d: float = (p.pos - h[0].pos).length()
-			if p.alive and d < reach and h[1] * (1.0 - 0.5 * d / reach) > Parts.T[p.id].brk:
+			if p.alive and d < reach and h[1] * (1.0 - 0.5 * d / reach) > Parts.T[p.id].brk * (1.0 if not p.id in ["armor", "wedge"] else clampf(0.8 + Parts.val(p.id, p.g, "arm") / 350.0, 0.7, 1.7)):
 				p.alive = false
 				gone.append(p)
 	hits.clear()
+	if god: 
+		for p in gone: p.alive = true
+		return
 	if not gone.is_empty():
 		_remove(gone, true)
 
@@ -753,7 +1126,7 @@ func _remove(gone: Array, debris: bool) -> void:
 	# всё, что потеряло связь с кабиной, отваливается
 	var design := {}
 	for p in parts:
-		design[p.cell] = [p.id, p.rot]
+		design[p.cell] = [p.id, p.rot, p.g]
 	var ok := {}
 	for c in connected(design):
 		ok[c] = true
@@ -768,6 +1141,8 @@ func _remove(gone: Array, debris: bool) -> void:
 
 func _drop(p: Dictionary, debris: bool) -> void:
 	p.alive = false
+	if not parts.has(p):
+		return
 	parts.erase(p)
 	for q in p.cells:
 		by_cell.erase(q)
@@ -779,6 +1154,12 @@ func _drop(p: Dictionary, debris: bool) -> void:
 		part_lost.emit(p.id)
 	else:
 		p.node.queue_free()
+
+func set_lights(on: bool) -> void:
+	lights = on
+	for p in parts:
+		if p.id == "lamp":
+			p.node.get_node("light").visible = on
 
 func _process(dt: float) -> void:
 	for l in [thrusters, rotors, tails, screws]:

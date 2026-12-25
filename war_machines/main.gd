@@ -49,6 +49,9 @@ func _ready() -> void:
 	hangar = Hangar.new()
 	add_child(hangar)
 	hangar.test_requested.connect(start_test)
+	hangar.load_opts(1 if hud.touch else 2)
+	hangar.settings_changed.connect(_settings)
+	_settings()
 	to_hangar()
 
 func _engine_sound() -> void:
@@ -72,6 +75,17 @@ func _engine_sound() -> void:
 	engine.stream = w
 	add_child(engine)
 
+func _settings() -> void:
+	var o: Dictionary = hangar.opts
+	world.set_quality(o.q)
+	world.set_hour(o.hour if testing else 0)
+	if not testing: # в ангаре ровный тёплый свет
+		world.env.ambient_light_color = Color(0.95, 0.93, 0.88)
+		world.env.ambient_light_energy = 0.6
+	world.wind_k = o.wind
+	world.sea = o.sea
+	world.hostile = o.hostile > 0
+
 func to_hangar() -> void:
 	testing = false
 	get_tree().quit_on_go_back = true
@@ -85,6 +99,7 @@ func to_hangar() -> void:
 	world.visible = false
 	engine.stop()
 	hangar.activate(true)
+	_settings()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func start_test(s: int) -> void:
@@ -98,6 +113,7 @@ func start_test(s: int) -> void:
 	view = 0
 	if not hud.touch:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_settings()
 	respawn()
 	engine.play()
 	hud.say({"plane": "Дай полный газ, на скорости тяни нос вверх", "heli": "Поднимайся и наклоняй машину, чтобы лететь"}.get(car.kind, "Море: корабли-мишени прямо по курсу" if s == 3 else "Полигон: препятствия впереди, мишени справа" if s == 1 else "Поехали!"))
@@ -114,7 +130,11 @@ func respawn() -> void:
 	car.fx = fx
 	car.assist = assist
 	add_child(car)
-	car.setup(hangar.design)
+	car.god = hangar.opts.god > 0
+	car.setup(hangar.design, hangar.body)
+	car.note.connect(hud.say)
+	car.set_lights(world.hour == 3)
+	world.car = car
 	var low := 99.0
 	for q in car.by_cell:
 		low = minf(low, q.y)
@@ -146,6 +166,12 @@ func _cmd(id: String) -> void:
 	match id:
 		"hangar": to_hangar.call_deferred()
 		"reset": respawn.call_deferred()
+		"lights":
+			if car: car.set_lights(not car.lights)
+		"flaps":
+			if car:
+				car.flaps = not car.flaps
+				hud.say("Закрылки выпущены" if car.flaps else "Закрылки убраны")
 		"view": view = (view + 1) % 3
 		"assist":
 			if car:
@@ -177,6 +203,8 @@ func _input(e: InputEvent) -> void:
 			KEY_R: _cmd("reset")
 			KEY_V: _cmd("view")
 			KEY_F: _cmd("assist")
+			KEY_L: _cmd("lights")
+			KEY_G: _cmd("flaps")
 			KEY_ESCAPE:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -228,7 +256,7 @@ func _predict() -> void:
 		if g: break
 	if g == null:
 		return
-	var gd: Dictionary = Parts.GUNS[g.id]
+	var gd: Dictionary = g.gd
 	var m: Transform3D = car.muzzle(g)
 	var pos := m.origin
 	var vel: Vector3 = -m.basis.z * gd.v + car.linear_velocity
@@ -251,6 +279,7 @@ func _process(dt: float) -> void:
 	if not testing or not car:
 		return
 	look_idle += dt
+	fx.car_fx(car, dt)
 	var tr: Transform3D = car.get_global_transform_interpolated() if car.is_physics_interpolated_and_enabled() else car.global_transform
 	var focus: Vector3 = tr * car.com
 	if car.kind == "plane" and look_idle > 1.6 and car.linear_velocity.length() > 15.0: # камера следует за курсом
@@ -279,6 +308,6 @@ func _process(dt: float) -> void:
 	if pin_world != null and not cam.is_position_behind(pin_world):
 		hud.pin = cam.unproject_position(pin_world)
 	# звук двигателя
-	var load_: float = clampf(car.rpm / 2200.0, 0.0, 1.0) if car.kind == "ground" else car.throttle
-	engine.pitch_scale = lerpf(engine.pitch_scale, 0.6 + load_ * (1.3 if car.kind == "ground" else 1.9), 0.1)
+	var load_: float = clampf(car.rpm / maxf(car.rev, 1.0), 0.0, 1.0) if car.kind == "ground" else car.throttle * float(car.fuel > 0.05 or car.god)
+	engine.pitch_scale = lerpf(engine.pitch_scale, (0.6 if car.kind != "ground" else clampf(car.rev / 3600.0, 0.45, 1.3)) + load_ * (1.3 if car.kind == "ground" else 1.9), 0.1)
 	engine.volume_db = -80.0 if car.parts.is_empty() or (car.power <= 0.0 and car.thrusters.is_empty() and car.rotors.is_empty()) else lerpf(-20.0, -9.0, load_)

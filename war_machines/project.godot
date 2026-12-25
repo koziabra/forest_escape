@@ -25,5 +25,9 @@ common/max_physics_steps_per_frame=12
 
 [rendering]
 
-renderer/rendering_method="mobile"
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="mobile"
+lights_and_shadows/directional_shadow/size.mobile=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=1
+viewport/transparent_background=false
 textures/vram_compression/import_etc2_astc=true
