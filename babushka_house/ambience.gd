@@ -1,0 +1,81 @@
+class_name Ambience
+extends Node3D
+# Звуковая среда: ветер, гул дома, часы, печь, редкие далёкие звуки.
+
+var world: World
+var player: Player
+var inside := 0.0
+var loops := {}
+var next_in := 9.0
+var next_out := 14.0
+
+func _loop(n: String, db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	var s: AudioStreamOggVorbis = load("res://sounds/%s.ogg" % n)
+	s.loop = true
+	p.stream = s
+	p.volume_db = db
+	add_child(p)
+	p.play()
+	loops[n] = p
+	return p
+
+func _loop3(n: String, pos: Vector3, db: float, unit: float, mx: float) -> void:
+	var p := AudioStreamPlayer3D.new()
+	var s: AudioStreamOggVorbis = load("res://sounds/%s.ogg" % n)
+	s.loop = true
+	p.stream = s
+	p.volume_db = db
+	p.unit_size = unit
+	p.max_distance = mx
+	p.attenuation_filter_cutoff_hz = 6000.0
+	p.position = pos
+	add_child(p)
+	p.play()
+
+func setup(w: World, p: Player) -> void:
+	world = w
+	player = p
+	_loop("wind_out", -8.0)
+	_loop("leaves", -20.0)
+	_loop("wind_in", -60.0)
+	_loop("drone", -60.0)
+	_loop3("clock", Vector3(-1.3, 2.15, -0.85), -7.0, 1.6, 11.0)
+	_loop3("fire", Vector3(13.3, 0.7, -4.1), -6.0, 1.5, 9.0)
+	_loop3("buzz", Vector3(-3.4, 2.2, 4.75), -21.0, 0.9, 5.0)
+
+func _one(n: String, pos: Vector3, db: float, unit := 5.0) -> void:
+	var p := AudioStreamPlayer3D.new()
+	p.stream = load("res://sounds/%s.ogg" % n)
+	p.volume_db = db
+	p.unit_size = unit
+	p.max_distance = 0.0
+	p.pitch_scale = randf_range(0.9, 1.06)
+	p.position = pos
+	add_child(p)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+func _process(dt: float) -> void:
+	if world == null:
+		return
+	loops.wind_out.volume_db = lerpf(-8.0, -23.0, inside)
+	loops.leaves.volume_db = lerpf(-19.0, -42.0, inside)
+	loops.wind_in.volume_db = lerpf(-45.0, -11.0, inside)
+	loops.drone.volume_db = lerpf(-24.0, -13.0, inside)
+	next_in -= dt
+	next_out -= dt
+	var c := player.global_position
+	if next_in <= 0.0:
+		next_in = randf_range(11.0, 30.0)
+		if inside > 0.6:
+			# скрип где-то в соседней комнате или на чердаке
+			var a := randf() * TAU
+			var pos := c + Vector3(cos(a) * randf_range(3, 6), randf_range(0.2, 3.0), sin(a) * randf_range(3, 6))
+			_one("knock" if randf() < 0.22 else "creak%d" % (1 + randi() % 4), pos, randf_range(-17.0, -9.0), 4.0)
+		elif randf() < 0.5:
+			_one("creak%d" % (1 + randi() % 3), Vector3(-1.0, 1.0, 17.0) if randf() < 0.5 else Vector3(10.9, 1.0, -1.2), -10.0, 4.0)
+	if next_out <= 0.0:
+		next_out = randf_range(28.0, 70.0)
+		var a := randf() * TAU
+		_one("owl" if randf() < 0.55 else "dog", c + Vector3(cos(a) * 45, 6, sin(a) * 45), lerpf(-2.0, -13.0, inside), 14.0)
