@@ -25,10 +25,18 @@ var ember: OmniLight3D
 var icon_l: OmniLight3D
 var moon: DirectionalLight3D
 var env: Environment
+var sky_mat: ShaderMaterial
+var door: Node3D
+var door_col: CollisionShape3D
+var bolt: MeshInstance3D
+var barrier: CollisionShape3D
+var torch_prop: MeshInstance3D
+var pan: MeshInstance3D
 var pendulum: MeshInstance3D
 var paths: Array = [[Vector2(-1, 16.5), Vector2(-1.6, 12)], [Vector2(-1.6, 12), Vector2(-3.4, 7)], [Vector2(-2.6, 9), Vector2(7, 3.5)], [Vector2(7, 3.5), Vector2(11, -0.8)],
 	[Vector2(0.5, 9.0), Vector2(4.3, 9.6)], [Vector2(-3.6, 7), Vector2(-7.5, 5)], [Vector2(-7.5, 5), Vector2(-9.6, -7.6)], [Vector2(-50, 20.5), Vector2(60, 21.5)], [Vector2(-1, 16.5), Vector2(-1, 21)]]
 const MOON := Vector3(0.42, 0.56, -1.0)
+const SUN := Vector3(0.62, 0.42, 1.0)
 
 
 func tex(n: String) -> Texture2D:
@@ -152,6 +160,7 @@ func build() -> void:
 	_bedroom()
 	_banya()
 	_yard()
+	_story_props()
 	for z in zones:
 		var mi := MeshInstance3D.new()
 		mi.name = z
@@ -172,6 +181,7 @@ func _environment() -> void:
 	sm.set_shader_parameter("moon_dir", MOON)
 	sm.set_shader_parameter("noise_tex", tex("grime"))
 	sky.sky_material = sm
+	sky_mat = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_32
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -390,7 +400,7 @@ func curtains(ax: int, fix: float, inw: float, ce: float, w: float, lo: float, h
 			var gather := 1.0 - 0.45 * sin(clampf(v * 1.35, 0, 1) * PI)
 			return base + al * (s * (w * 0.5 + 0.18 - u * ww * gather)) + iv * (sin(u * 30.0 + ph + v) * (0.022 + 0.02 * v) + 0.01) + Vector3.UP * (top - v * ln), Vector2(ww / 0.3, ln / 0.4), c)
 
-func door_leaf(b: MeshBuilder, hinge: Vector3, w: float, h: float, ang: float, paint := Color(1, 1, 1), m := "plank") -> void:
+func door_leaf(b: MeshBuilder, hinge: Vector3, w: float, h: float, ang: float, paint := Color(1, 1, 1), m := "plank", static_col := true) -> void:
 	var bs := Basis(Vector3.UP, ang)
 	var P := func(p: Vector3) -> Vector3: return hinge + bs * p
 	var n := 5
@@ -404,8 +414,79 @@ func door_leaf(b: MeshBuilder, hinge: Vector3, w: float, h: float, ang: float, p
 		b.cyl("metal", P.call(Vector3(w - 0.09, h * 0.47, s * 0.07)), P.call(Vector3(w - 0.09, h * 0.47 + 0.15, s * 0.07)), 0.009, 0.009, 7, {"col": IRON})
 		for y in [0.0, 0.15]:
 			b.cyl("metal", P.call(Vector3(w - 0.09, h * 0.47 + y, s * 0.015)), P.call(Vector3(w - 0.09, h * 0.47 + y, s * 0.075)), 0.007, 0.007, 6, {"col": IRON})
+	if not static_col:
+		return
 	b.solids.append([Transform3D(bs, P.call(Vector3(w * 0.5, h * 0.5, 0))), Vector3(w, h, 0.05)])
 	col(P.call(Vector3(w * 0.5, h * 0.5, 0)), Vector3(w, h, 0.06), bs)
+
+# Входная дверь — отдельный узел: открывается, закрывается, запирается на засов
+const DOOR_OPEN := 1.95
+
+func _front_door(b: MeshBuilder) -> void:
+	var hinge := Vector3(-3.84, F0 + 0.02, 3.96)
+	var bs := Basis(Vector3.UP, DOOR_OPEN)
+	b.solids.append([Transform3D(bs, hinge + bs * Vector3(0.44, 0.97, 0)), Vector3(0.88, 1.94, 0.05)])   # для запекания света дверь открыта
+	b.box("metal", Vector3(-2.905, F0 + 1.14, 3.885), Vector3(0.05, 0.075, 0.03), {"col": IRON, "solid": false})   # петля засова на косяке
+	door = Node3D.new()
+	door.position = hinge
+	add_child(door)
+	var nb := MeshBuilder.new()
+	door_leaf(nb, Vector3.ZERO, 0.88, 1.94, 0.0, Color(0.75, 0.68, 0.58), "plank", false)
+	for x in [0.50, 0.72]:
+		nb.box("metal", Vector3(x, 1.12, -0.036), Vector3(0.022, 0.075, 0.05), {"col": IRON, "solid": false})
+	var mk := func(q: MeshBuilder, par: Node3D) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = q.build(func(m): return mat(m, "house"))
+		par.add_child(mi)
+		return mi
+	mk.call(nb, door)
+	var bb := MeshBuilder.new()
+	bb.cyl("metal", Vector3(-0.17, 0, 0), Vector3(0.17, 0, 0), 0.013, 0.013, 9, {"col": Color(0.6, 0.58, 0.55)})
+	bb.cyl("metal", Vector3(-0.05, 0, 0), Vector3(-0.05, 0, -0.05), 0.009, 0.011, 8, {"col": Color(0.6, 0.58, 0.55)})
+	bolt = mk.call(bb, door)
+	bolt.position = Vector3(0.64, 1.12, -0.042)
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(0.88, 1.94, 0.06)
+	door_col = CollisionShape3D.new()
+	door_col.shape = sh
+	body.add_child(door_col)
+	# ночью наружу не выйти
+	var bx := BoxShape3D.new()
+	bx.size = Vector3(1.2, 2.2, 0.1)
+	barrier = CollisionShape3D.new()
+	barrier.shape = bx
+	barrier.position = Vector3(-3.4, F0 + 1.1, 4.12)
+	barrier.disabled = true
+	var bb2 := StaticBody3D.new()
+	bb2.collision_layer = 2       # взгляд и луч фонаря проходят насквозь
+	bb2.add_child(barrier)
+	add_child(bb2)
+	door_set(DOOR_OPEN)
+
+func door_set(a: float) -> void:
+	door.rotation.y = a
+	var bs := Basis(Vector3.UP, a)
+	door_col.transform = Transform3D(bs, door.position + bs * Vector3(0.44, 0.97, 0))
+
+# Предметы сюжета: фонарь на кухонном столе и упавшая кастрюля
+func _story_props() -> void:
+	var b := MeshBuilder.new()
+	b.cyl("enamel", Vector3(-0.09, 0, 0), Vector3(0.06, 0, 0), 0.021, 0.021, 12, {"col": Color(1.5, 0.30, 0.22)})
+	b.cyl("enamel", Vector3(0.06, 0, 0), Vector3(0.10, 0, 0), 0.024, 0.036, 14, {"col": Color(1.5, 1.45, 1.3)})
+	torch_prop = MeshInstance3D.new()
+	torch_prop.mesh = b.build(func(m): return mat(m, "house"))
+	torch_prop.position = Vector3(-4.27, F0 + 0.795, -1.0)
+	torch_prop.rotation.y = 0.7
+	torch_prop.visible = false
+	add_child(torch_prop)
+	b = MeshBuilder.new()
+	b.lathe("enamel", Vector3.ZERO, [Vector2(0.001, 0), Vector2(0.10, 0), Vector2(0.115, 0.02), Vector2(0.118, 0.13), Vector2(0.125, 0.135), Vector2(0.112, 0.13), Vector2(0.108, 0.02), Vector2(0.001, 0.008)], 22, Color(0.65, 0.75, 0.85))
+	pan = MeshInstance3D.new()
+	pan.mesh = b.build(func(m): return mat(m, "house"))
+	pan.position = Vector3(-3.35, F0 + 0.13, -1.15)
+	pan.rotation = Vector3(0, 0.5, PI * 0.5)
+	pan.visible = false
+	add_child(pan)
 
 func door_frame(b: MeshBuilder, ax: int, fix: float, ce: float, w: float, h: float, y0: float, th: float, c: Color) -> void:
 	var al := Vector3.RIGHT if ax == 0 else Vector3.BACK
@@ -464,7 +545,7 @@ func _house_shell() -> void:
 	door_frame(i, 1, -1.2, dz[0], dz[1], dz[3], F0, 0.12, white)
 	door_frame(i, 0, -0.8, db[0], db[1], db[3], F0, 0.12, white)
 	# двери: все приоткрыты
-	door_leaf(i, Vector3(-3.84, F0 + 0.02, 3.96), 0.88, 1.94, 1.95, Color(0.75, 0.68, 0.58))
+	_front_door(i)
 	door_leaf(i, Vector3(-2.80, F0 + 0.02, 1.14), 0.82, 1.94, 1.88, Color(1.5, 1.42, 1.25))
 	door_leaf(i, Vector3(-1.12, F0 + 0.02, 0.60), 0.82, 1.94, 0.12, Color(1.5, 1.42, 1.25))
 	# пол
@@ -879,8 +960,8 @@ func _hall() -> void:
 	col(w + Vector3(0.02, 1.0, 0), Vector3(0.6, 2.0, 1.25))
 	b.box("furn", w + Vector3(0.0, 2.15, 0.1), Vector3(0.42, 0.22, 0.62), {"col": Color(0.9, 0.65, 0.5), "bev": 0.02})
 	# портреты
-	var ph := [[Vector3(-1.13, y + 1.62, 1.35), Vector3.RIGHT, 0.36, 0.46, Rect2(0, 0, 0.5, 0.5), 0.0], [Vector3(-1.13, y + 1.58, 1.95), Vector3.RIGHT, 0.36, 0.46, Rect2(0.5, 0, 0.5, 0.5), -0.05],
-		[Vector3(-0.55, y + 1.65, -0.73), Vector3.BACK, 0.5, 0.42, Rect2(0, 0.5, 0.5, 0.5), 0.03], [Vector3(2.85, y + 1.62, -0.73), Vector3.BACK, 0.46, 0.4, Rect2(0.5, 0.5, 0.5, 0.5), 0.0]]
+	var ph := [[Vector3(-1.13, y + 1.62, 1.35), Vector3.RIGHT, 0.44, 0.56, Rect2(0.054, 0.0, 0.393, 0.5), 0.0], [Vector3(-1.13, y + 1.58, 1.95), Vector3.RIGHT, 0.44, 0.56, Rect2(0.554, 0, 0.393, 0.5), -0.03],
+		[Vector3(-0.55, y + 1.65, -0.73), Vector3.BACK, 0.62, 0.52, Rect2(0, 0.55, 0.5, 0.42), 0.03], [Vector3(2.85, y + 1.62, -0.73), Vector3.BACK, 0.60, 0.53, Rect2(0.5, 0.545, 0.5, 0.44), 0.0]]
 	for q in ph:
 		frame(b, "photos", q[0], q[1], q[2], q[3], q[4], q[5], Color(0.8, 0.7, 0.6))
 	# красный угол
@@ -1007,7 +1088,7 @@ func _bedroom() -> void:
 	b.box("cloth", Vector3(1.6, y + 0.006, -2.35), Vector3(2.6, 0.012, 0.75), {"col": Color(0.32, 0.27, 0.24), "solid": false, "basis": Basis(Vector3.UP, -0.03)})
 	for i in 10:
 		b.box("cloth", Vector3(0.45 + i * 0.255, y + 0.013, -2.35 - 0.0), Vector3(0.07, 0.003, 0.73), {"col": [Color(0.4, 0.12, 0.1), Color(0.16, 0.2, 0.22), Color(0.5, 0.42, 0.28)][i % 3], "solid": false, "bev": 0.0})
-	frame(b, "photos", Vector3(-1.13, y + 1.72, -3.3), Vector3.RIGHT, 0.42, 0.54, Rect2(0, 0, 0.5, 0.5), 0.06, Color(0.5, 0.45, 0.4))
+	frame(b, "photos", Vector3(-1.13, y + 1.72, -3.3), Vector3.RIGHT, 0.42, 0.54, Rect2(0.055, 0, 0.389, 0.5), 0.06, Color(0.5, 0.45, 0.4))
 	chair(b, Vector3(3.6, y, -3.45), -0.5)
 	b.grid("cloth", 20, 10, func(u: float, v: float): return Vector3(3.6, y, -3.45) + Basis(Vector3.UP, -0.5) * Vector3((u - 0.5) * 0.44, 0.97 - 0.48 * absf(v * 2.0 - 1.0) + 0.01 * sin(u * 20.0), -0.235 + (v - 0.5) * 0.07 + 0.012 * sin(u * 19.0)), Vector2(1.2, 2.4), Color(0.22, 0.24, 0.30))
 	bulb(b, Vector3(2.0, y + CEIL, -2.1))

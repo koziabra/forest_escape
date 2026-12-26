@@ -1,5 +1,6 @@
 shader_type sky;
 uniform vec3 moon_dir = vec3(0.0, 0.5, -1.0);
+uniform float day = 0.0;
 global uniform float wind_t;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 float cloud(vec3 d, float t) {
@@ -30,5 +31,14 @@ void sky() {
 	vec3 cc = vec3(0.012, 0.015, 0.021) + vec3(0.75, 0.80, 0.88) * halo;
 	c = mix(c + halo * vec3(0.35, 0.40, 0.50), cc * (0.35 + 0.95 * cl), cl * 0.85);
 	c = mix(c, vec3(0.0145, 0.0170, 0.0205), smoothstep(0.22, 0.02, d.y));
+	if (day > 0.0) {
+		// бледное туманное утро
+		float o = d.y > -0.05 ? texture(noise_tex, d.xz / (d.y + 0.30) * 0.10 + 0.2).r * 0.65 + texture(noise_tex, d.xz / (d.y + 0.30) * 0.31).g * 0.35 : 0.5;
+		vec3 b = mix(vec3(0.60, 0.61, 0.60), vec3(0.24, 0.31, 0.40), smoothstep(0.0, 0.8, h));
+		b = mix(b, mix(vec3(0.38, 0.40, 0.43), vec3(0.74, 0.73, 0.70), smoothstep(0.35, 0.75, o)), smoothstep(0.02, 0.25, h) * 0.75);
+		b += vec3(1.0, 0.78, 0.50) * (pow(m, 6.0) * 0.16 + pow(m, 60.0) * 0.5);
+		b = mix(b, vec3(0.55, 0.56, 0.55), smoothstep(0.16, 0.0, d.y));
+		c = mix(c, b, day);
+	}
 	COLOR = c;
 }

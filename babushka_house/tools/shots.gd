@@ -16,6 +16,7 @@ func _run() -> void:
 	# кадры ожидания не рисуем (нужен --fixed-fps 60; убрать, если появятся GPU-частицы)
 	RenderingServer.render_loop_enabled = false
 	var main = load("res://Main.tscn").instantiate()
+	main.story_on = false
 	root.add_child(main)
 	while not main.ready_done: await process_frame
 	main.hud.black.visible = false

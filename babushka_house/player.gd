@@ -1,8 +1,9 @@
 class_name Player
 extends CharacterBody3D
-# Ходьба, осмотр, фонарик. Тач: левая половина — идти, правая — смотреть. ПК: WASD + мышь, F — фонарь.
+# Ходьба, осмотр, фонарик. Тач: левая половина — идти, правая — смотреть. ПК: WASD + мышь, F — фонарь, E — действие.
 
 const SPEED := 1.75
+const PILLOW := Vector3(-0.66, 1.62, -3.40)
 const EYE := 1.60
 const SENS := 0.0042
 const MOUSE := 0.0022
@@ -24,7 +25,13 @@ var bob := 0.0
 var amp := 0.0
 var last_half := 0
 var t := 0.0
-var on := true
+var on := false
+var has_torch := false      # фонарь появляется по сюжету
+var speed_k := 1.0
+var frozen := false         # сюжет держит игрока на месте
+var lying := false          # лежит в кровати
+var lie_k := 0.0
+signal act                  # нажата кнопка действия
 var last_step := -1
 var move_id := -1
 var look_id := -1
@@ -40,6 +47,7 @@ func _ready() -> void:
 	cs.shape = c
 	cs.position.y = 0.785
 	add_child(cs)
+	collision_mask = 3
 	floor_snap_length = 0.35
 	floor_max_angle = deg_to_rad(50)
 	head = Node3D.new()
@@ -95,6 +103,8 @@ func _ready() -> void:
 		snd.wood.append(load("res://sounds/step_wood%d.ogg" % (i + 1)))
 		snd.grass.append(load("res://sounds/step_grass%d.ogg" % (i + 1)))
 	head.global_position = global_position + Vector3(0, EYE, 0)
+	torch.visible = false
+	bounce.visible = false
 	if not DisplayServer.is_touchscreen_available() and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -120,17 +130,41 @@ func _dust() -> void:
 
 
 func toggle() -> void:
-	on = not on
+	if not has_torch:
+		return
+	click.play()
+	set_torch(not on)
+
+
+func set_torch(v: bool) -> void:
+	on = v
 	torch.visible = on
 	bounce.visible = on
-	click.play()
-	hud.torch_state(on)
+	hud.torch_state(on, has_torch)
+
+
+func try_act() -> void:
+	if hud.act_btn.visible:
+		act.emit()
+
+
+# Видит ли игрок точку: она у центра взгляда (cone — косинус угла) и не закрыта стенами
+func sees(p: Vector3, cone := 0.9) -> bool:
+	var d := p - cam.global_position
+	if d.normalized().dot(-cam.global_basis.z) < cone:
+		return false
+	var q := PhysicsRayQueryParameters3D.create(cam.global_position, p)
+	q.exclude = [get_rid()]
+	q.collision_mask = 1
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch:
 		if e.pressed:
-			if hud.btn.get_global_rect().grow(16).has_point(e.position):
+			if hud.act_btn.visible and hud.act_btn.get_global_rect().grow(14).has_point(e.position):
+				try_act()
+			elif hud.btn.visible and hud.btn.get_global_rect().grow(16).has_point(e.position):
 				toggle()      # напрямую: работает и вторым пальцем на ходу
 			elif e.position.x < get_viewport().get_visible_rect().size.x * 0.45 and move_id < 0:
 				move_id = e.index
@@ -154,10 +188,14 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_look(e.relative * MOUSE)
 	elif e is InputEventMouseButton and e.pressed and not DisplayServer.is_touchscreen_available():
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and e.button_index == MOUSE_BUTTON_LEFT:
+			try_act()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_F:
 			toggle()
+		elif e.physical_keycode == KEY_E:
+			try_act()
 		elif e.physical_keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -165,6 +203,9 @@ func _unhandled_input(e: InputEvent) -> void:
 func _look(d: Vector2) -> void:
 	yaw -= d.x
 	pitch = clampf(pitch - d.y, -1.35, 1.35)
+	if lying:      # лёжа голову далеко не повернёшь
+		yaw = clampf(yaw, -PI * 0.5 - 1.35, -PI * 0.5 + 1.35)
+		pitch = clampf(pitch, -0.45, 1.1)
 
 
 func on_wood() -> bool:
@@ -178,8 +219,8 @@ func _physics_process(dt: float) -> void:
 	if Input.is_physical_key_pressed(KEY_S): v.y += 1
 	if Input.is_physical_key_pressed(KEY_A): v.x -= 1
 	if Input.is_physical_key_pressed(KEY_D): v.x += 1
-	v = v.limit_length(1.0)
-	var d := Basis(Vector3.UP, yaw) * Vector3(v.x, 0, v.y) * SPEED
+	v = Vector2.ZERO if frozen or lying else v.limit_length(1.0)
+	var d := Basis(Vector3.UP, yaw) * Vector3(v.x, 0, v.y) * SPEED * speed_k
 	velocity.x = move_toward(velocity.x, d.x, dt * 9.0)
 	velocity.z = move_toward(velocity.z, d.z, dt * 9.0)
 	velocity.y = -0.5 if is_on_floor() else velocity.y - 9.8 * dt
@@ -204,13 +245,16 @@ func _process(dt: float) -> void:
 	var by := -absf(cos(bob)) * 0.034 * amp + sin(t * 1.35) * 0.0035
 	var bx := sin(bob) * 0.017 * amp
 	var base := get_global_transform_interpolated().origin
-	var y := lerpf(head.global_position.y, base.y + EYE, 1.0 - exp(-dt * 12.0))   # сглаживаем ступени
+	var y := base.y + EYE if lie_k > 0.0 else lerpf(head.global_position.y, base.y + EYE, 1.0 - exp(-dt * 12.0))   # сглаживаем ступени
 	if absf(y - base.y - EYE) > 0.6:
 		y = base.y + EYE
-	head.global_position = Vector3(base.x, y, base.z)
+	lie_k = move_toward(lie_k, 1.0 if lying else 0.0, dt * 0.7)
+	var lk := smoothstep(0.0, 1.0, lie_k)
+	var stand := Vector3(base.x, y, base.z)
+	head.global_position = stand.lerp(PILLOW, lk)
 	head.global_rotation = Vector3(0, yaw_s, 0)
 	cam.position = Vector3(bx, by, 0)
-	cam.rotation = Vector3(pitch_s + sin(t * 0.7) * 0.0025, sin(t * 0.53) * 0.003, -bx * 0.22)
+	cam.rotation = Vector3(pitch_s + sin(t * 0.7) * 0.0025, sin(t * 0.53) * 0.003, -bx * 0.22 + lk * 0.16)
 	# фонарь отстаёт от взгляда — ощущение руки
 	var hand := cam.global_transform.translated_local(Vector3(0.20, -0.24, -0.05))
 	var q0 := torch.global_basis.get_rotation_quaternion()
@@ -223,6 +267,14 @@ func _process(dt: float) -> void:
 		bounce.light_energy = 1.1 * smoothstep(12.0, 1.0, dist)
 	else:
 		bounce.light_energy = 0.0
+
+
+func place(p: Vector3, y: float) -> void:
+	global_position = p
+	velocity = Vector3.ZERO
+	yaw = y; yaw_s = y; pitch = 0.0; pitch_s = 0.0
+	reset_physics_interpolation()
+	head.global_position = p + Vector3(0, EYE, 0)
 
 
 func _step() -> void:

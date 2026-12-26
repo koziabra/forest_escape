@@ -8,6 +8,9 @@ var inside := 0.0
 var loops := {}
 var next_in := 9.0
 var next_out := 14.0
+var tod := "evening"
+var quiet := false          # сюжет просит тишины: без случайных звуков
+var heart_db := -80.0       # громкость сердцебиения
 
 func _loop(n: String, db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
@@ -40,6 +43,8 @@ func setup(w: World, p: Player) -> void:
 	_loop("leaves", -20.0)
 	_loop("wind_in", -60.0)
 	_loop("drone", -60.0)
+	_loop("birds", -80.0)
+	_loop("heart", -80.0)
 	_loop3("clock", Vector3(-1.3, 2.15, -0.85), -7.0, 1.6, 11.0)
 	_loop3("fire", Vector3(13.3, 0.7, -4.1), -6.0, 1.5, 9.0)
 	_loop3("buzz", Vector3(-3.4, 2.2, 4.75), -21.0, 0.9, 5.0)
@@ -63,6 +68,15 @@ func _process(dt: float) -> void:
 	loops.leaves.volume_db = lerpf(-19.0, -42.0, inside)
 	loops.wind_in.volume_db = lerpf(-45.0, -11.0, inside)
 	loops.drone.volume_db = lerpf(-24.0, -13.0, inside)
+	var day := tod == "day"
+	loops.birds.volume_db = lerpf(-13.0, -27.0, inside) if day else -80.0
+	loops.heart.volume_db = move_toward(loops.heart.volume_db, heart_db, dt * 40.0)
+	if day:
+		loops.drone.volume_db = lerpf(-60.0, -24.0, inside)
+		loops.wind_out.volume_db -= 7.0
+	if quiet:
+		loops.wind_in.volume_db -= 9.0
+		return
 	next_in -= dt
 	next_out -= dt
 	var c := player.global_position
@@ -78,4 +92,6 @@ func _process(dt: float) -> void:
 	if next_out <= 0.0:
 		next_out = randf_range(28.0, 70.0)
 		var a := randf() * TAU
+		if day:
+			return
 		_one("owl" if randf() < 0.55 else "dog", c + Vector3(cos(a) * 45, 6, sin(a) * 45), lerpf(-2.0, -13.0, inside), 14.0)

@@ -317,16 +317,7 @@ def person(d, W, H, cx, top, sc, fem, r):
     if not fem: d.pieslice([cx - hw - 3, top - 14 * sc, cx + hw + 3, top + 75 * sc], 180, 360, fill=26); d.polygon([(cx - 14 * sc, top + 145 * sc), (cx + 14 * sc, top + 145 * sc), (cx, top + 215 * sc)], fill=170)
     for s in (-1, 1): d.ellipse([cx + s * 19 * sc - 10 * sc, top + 50 * sc, cx + s * 19 * sc + 10 * sc, top + 65 * sc], fill=14)
     d.polygon([(cx, top + 55 * sc), (cx - 8 * sc, top + 84 * sc), (cx + 8 * sc, top + 84 * sc)], fill=f - 40); d.line([cx - 15 * sc, top + 100 * sc, cx + 15 * sc, top + 100 * sc], fill=45, width=max(2, int(5 * sc)))
-def t_photos():
-    # атлас 2x2 старых выцветших портретов
-    A = np.zeros((1024, 1024, 3)); W = H = 512; r = np.random.default_rng(281); sets = [[(256, 130, 1.5, 1)], [(256, 120, 1.6, 0)], [(160, 170, 1.15, 0), (350, 190, 1.1, 1)], [(110, 200, .8, 1), (256, 130, .95, 0), (400, 205, .8, 1), (185, 320, .6, 1), (330, 320, .6, 0)]]
-    for i, g in enumerate(sets):
-        im = Image.new("L", (W, H), 105); d = ImageDraw.Draw(im)
-        for p in g: person(d, W, H, *p, r)
-        a = np.asarray(im, float) / 255; a = gf(a, 5) * .75 + gf(a, 14) * .25; X, Y = grid(H, W); vig = ss(.72, .25, np.hypot(X - .5, Y - .5)); n = noise(H, W, 290 + i, .5); m = noise(H, W, 295 + i, 1.8)
-        v = (a * .95 + .08 * n) * (.45 + .55 * vig); c = mix((.05, .035, .022), (.66, .56, .40), np.clip(v * 1.25, 0, 1)); c = mix(c, (.44, .36, .25), ss(.72, .9, m) * .7); cr = ss(.985, 1, 1 - np.abs(noise(H, W, 299 + i, 2.2) * 2 - 1)); c = mix(c, (.6, .53, .42), cr * .5)
-        A[(i // 2) * 512:(i // 2) * 512 + 512, (i % 2) * 512:(i % 2) * 512 + 512] = c
-    save("photos", A)
+# фотографии на стенах делает gen_photos.py
 def t_icon():
     W, H = 512, 640; im = Image.new("RGB", (W, H), (120, 82, 30)); d = ImageDraw.Draw(im); d.rectangle([0, 0, W, H], outline=(60, 25, 14), width=34)
     d.polygon([(70, H - 34), (110, 330), (256, 250), (402, 330), (442, H - 34)], fill=(66, 18, 16)); d.ellipse([126, 90, 386, 350], fill=(168, 122, 44), outline=(90, 55, 20), width=5); d.ellipse([172, 120, 340, 350], fill=(58, 16, 15)); d.ellipse([200, 150, 312, 318], fill=(112, 72, 42))

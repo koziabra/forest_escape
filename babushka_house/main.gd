@@ -1,6 +1,6 @@
 extends Node3D
-# Бабушкин дом — атмосферная прогулка от первого лица.
-# Главная сцена: собирает участок, игрока, звук и интерфейс.
+# Бабушкин дом — хоррор от первого лица.
+# Главная сцена: собирает участок, игрока, звук, интерфейс и запускает сюжет (story.gd).
 
 var world: World
 var player: Player
@@ -13,6 +13,16 @@ var fps_n := 0
 var res_scale := 1.0
 var ready_done := false
 var flick := FastNoiseLite.new()
+var story: Story
+var story_from := ""        # "ночь" — начать сразу с ночи (для проверок)
+var story_on := true        # инструменты проверки выключают сюжет: вечер, фонарь в руках
+var T := {}                 # текущее время суток
+
+const TOD := {
+	"day": {"sky": Vector3(0.85, 0.90, 0.95), "in": Vector3(1.10, 1.08, 1.02), "pow": 0.72, "sun": 3.0, "suncol": Color(1.0, 0.86, 0.68), "day": 1.0, "fogc": Color(0.95, 0.97, 1.0), "foge": 0.42, "fog": Vector2(0.020, 0.006), "exp": Vector2(0.95, 1.5), "lamp": 0.0, "porch": 0.0, "icon": 0.7, "sat": 0.80},
+	"evening": {"sky": Vector3(0.115, 0.138, 0.178), "in": Vector3(0.55, 0.47, 0.38), "pow": 0.6, "sun": 1.15, "suncol": Color(0.74, 0.83, 1.0), "day": 0.0, "fogc": Color(0.66, 0.75, 0.88), "foge": 0.021, "fog": Vector2(0.030, 0.010), "exp": Vector2(1.25, 1.6), "lamp": 1.0, "porch": 1.0, "icon": 1.0, "sat": 0.76},
+	"night": {"sky": Vector3(0.062, 0.080, 0.112), "in": Vector3(0.36, 0.46, 0.64), "pow": 0.6, "sun": 0.62, "suncol": Color(0.70, 0.82, 1.0), "day": 0.0, "fogc": Color(0.60, 0.74, 0.92), "foge": 0.021, "fog": Vector2(0.030, 0.010), "exp": Vector2(1.25, 1.9), "lamp": 0.0, "porch": 0.0, "icon": 0.55, "sat": 0.66},
+}
 
 
 func _ready() -> void:
@@ -33,26 +43,53 @@ func _ready() -> void:
 	ambience = Ambience.new()
 	add_child(ambience)
 	ambience.setup(world, player)
+	set_tod("evening")
 	var mobile := OS.has_feature("mobile")
 	res_scale = 0.75 if mobile else 1.0
 	get_viewport().scaling_3d_scale = res_scale
 	for i in 4:
 		await get_tree().process_frame
 	ready_done = true
-	hud.reveal()
+	if story_on:
+		story = Story.new()
+		add_child(story)
+		story.setup(self)
+	else:
+		player.has_torch = true
+		player.set_torch(true)
+		hud.reveal()
+
+
+func set_tod(n: String) -> void:
+	T = TOD[n]
+	RenderingServer.global_shader_parameter_set("amb_sky", T.sky)
+	RenderingServer.global_shader_parameter_set("amb_in", T["in"])
+	RenderingServer.global_shader_parameter_set("in_pow", T["pow"])
+	world.moon.light_color = T.suncol
+	world.moon.light_energy = T.sun
+	var d: Vector3 = World.SUN if T.day > 0.0 else World.MOON
+	world.moon.look_at_from_position(d * 10.0, Vector3.ZERO)
+	world.sky_mat.set_shader_parameter("moon_dir", d)
+	world.sky_mat.set_shader_parameter("day", T.day)
+	world.env.fog_light_color = T.fogc
+	world.env.fog_light_energy = T.foge
+	world.env.adjustment_saturation = T.sat
+	world.lamp.visible = T.lamp > 0.0
+	world.porch.visible = T.porch > 0.0
+	ambience.tod = n
 
 
 func _process(dt: float) -> void:
 	t += dt
 	RenderingServer.global_shader_parameter_set("wind_t", t)
-	if world == null or player == null:
+	if world == null or player == null or T.is_empty():
 		return
 	_lights()
 	var p := player.global_position
 	var tgt := 1.0 if (World.HOUSE.has_point(Vector2(p.x, p.z)) or World.BANYA.has_point(Vector2(p.x, p.z))) else 0.0
 	inside = move_toward(inside, tgt, dt * 0.9)
-	world.env.fog_density = lerpf(0.030, 0.010, inside)
-	world.env.tonemap_exposure = lerpf(1.25, 1.6, inside)   # глаз привыкает к темноте
+	world.env.fog_density = lerpf(T.fog.x, T.fog.y, inside)
+	world.env.tonemap_exposure = lerpf(T.exp.x, T.exp.y, inside)   # глаз привыкает к темноте
 	if ambience:
 		ambience.inside = inside
 	if world.pendulum:
@@ -70,6 +107,9 @@ func _lights() -> void:
 		b *= 0.25 + 0.75 * float(flick.get_noise_2d(t * 14.0, 40) > -0.12)
 	var e := 1.0 + flick.get_noise_2d(t * 2.6, 50) * 0.35
 	var i := 1.0 + flick.get_noise_2d(t * 4.0, 60) * 0.30
+	a *= T.lamp
+	b *= T.porch
+	i *= T.icon
 	world.lamp.light_energy = 2.6 * a
 	world.porch.light_energy = 5.0 * b
 	world.ember.light_energy = 3.2 * e

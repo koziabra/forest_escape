@@ -72,3 +72,39 @@ g = np.zeros; x = np.concatenate([hoot(345, .55), g(int(.55 * SR)), hoot(340, .2
 n = 22 * SR; a = np.stack([bp(R.standard_normal(n), 1800, 7000) * (.12 + slow(n, 2.2, 81) ** 3) for _ in range(2)], 1); save("leaves", loop(a), .5)
 t = T(8); b = (np.sin(2 * np.pi * 100 * t) + .6 * np.sin(2 * np.pi * 200 * t) + .4 * np.sin(2 * np.pi * 300 * t) + .25 * np.sin(2 * np.pi * 700 * t)) * (1 + .1 * R.standard_normal(len(t))); save("buzz", b, .5)
 t = T(.05); save("click", np.exp(-t * 260) * R.standard_normal(len(t)) + np.exp(-t * 160) * np.sin(2 * np.pi * 1900 * t), .5)
+# ---- звуки сюжета ----
+R = np.random.default_rng(77)
+def modal(fs, s, seed, br=.4, dec=9):      # звон предмета: набор затухающих частот
+    r = np.random.default_rng(seed); t = T(s); return sum(a * np.exp(-t * dec * (1 + .5 * i)) * np.sin(2 * np.pi * f * t + r.uniform(0, 6)) for i, (f, a) in enumerate(fs)) + br * np.exp(-t * 300) * r.standard_normal(len(t))
+def pot(f, s, seed, dec=9): return modal([(f, 1), (f * 2.32, .7), (f * 3.87, .55), (f * 5.21, .35), (f * 7.9, .2)], s, seed, .5, dec)
+def mix(L, evs):
+    x = np.zeros(int(L * SR))
+    for at, a, y in evs: k = int(at * SR); y = y[:len(x) - k]; x[k:k + len(y)] += a * y
+    return x
+room = lambda x: rev(x, .9, .35, 3800)
+save("dish1", room(mix(2.2, [(0, 1, pot(520, .8, 1)), (.13, .5, pot(905, .6, 2)), (.42, .7, pot(610, .8, 3)), (.55, .25, pot(1420, .4, 4))])), .8)
+save("dish2", room(mix(2.6, [(0, .5, bp(R.standard_normal(SR), 300, 2400) * np.sin(np.pi * T(1)) ** 2 * .3), (.9, 1, pot(330, 1.1, 5, 6)), (1.02, .35, pot(780, .5, 6)), (1.5, .3, pot(1180, .5, 7))])), .75)
+b = []; at = .0
+for i in range(11): b.append((at, .9 * .78 ** i, pot(690 + 12 * (i % 3), .5, 20 + i, 12))); at += .34 * .80 ** i
+n = int(1.6 * SR); roll = bp(R.standard_normal(n), 500, 3200) * (.5 + .5 * np.sin(2 * np.pi * np.cumsum(np.linspace(7, 3, n)) / SR)) * np.linspace(1, 0, n) ** 1.3 * .22
+save("dish3", room(mix(4.4, [(0, 1, pot(410, 1.0, 8, 7)), (.05, .8, pot(1250, .7, 9)), (.18, .7, pot(760, .8, 10))] + [(q + .3, a * .7, y) for q, a, y in b] + [(2.0, 1, roll)])), .85)
+t = T(1.0); sl = np.exp(-t * 13) * np.sin(2 * np.pi * (62 + 50 * np.exp(-t * 35)) * t) * 1.3 + np.exp(-t * 45) * lp(R.standard_normal(len(t)), 2200) + .4 * np.exp(-t * 22) * np.sin(2 * np.pi * 187 * t)
+save("door_close", room(mix(2.4, [(0, .35, creak(.7, 40, 120, 41)), (.75, 1.6, sl), (.83, .4, pot(300, .4, 42, 20))])), .9)
+save("door_open", room(mix(2.6, [(0, .5, pot(420, .2, 43, 40)), (.12, 1, creak(1.9, 24, 70, 44))])), .7)
+rat = bp(R.standard_normal(int(.35 * SR)), 900, 4200) * (.4 + .6 * (np.sin(2 * np.pi * 38 * T(.35)) > 0)) * .35
+save("lock", room(mix(1.5, [(0, 1, rat), (.33, 1.2, pot(240, .5, 45, 24)), (.36, .8, pot(610, .4, 46, 22)), (.62, .5, pot(500, .3, 47, 30))])), .85)
+t = T(1.0); lub = lambda f, d: np.exp(-T(.3) * d) * np.sin(2 * np.pi * f * T(.3) * (1 - .4 * T(.3))); save("heart", lp(mix(1.0, [(.02, 1, lub(58, 17)), (.30, .7, lub(70, 22))]), 220), .85)
+# «удар» при виде существа: гулкий низ, нестройные струны, свист дыхания
+t = T(7); e = np.minimum(t * 14, 1) * np.exp(-t * .55); y = np.zeros((len(t), 2))
+for i, f in enumerate((92.5, 98, 185, 196.7, 311, 329, 349, 622, 661, 698, 740, 1244, 1318)):
+    for c in range(2): v = f * (1 + .006 * np.sin(2 * np.pi * (4.7 + .3 * i) * t + c * 2 + i) + .02 * np.exp(-t * 5)); ph = 2 * np.pi * np.cumsum(v) / SR; y[:, c] += (np.sin(ph) + .5 * np.sin(2 * ph) + .33 * np.sin(3 * ph)) / (1 + i * .16) * (.7 + .3 * R.random())
+y = y * e[:, None] * .5 + (np.exp(-t * 2.2) * np.sin(2 * np.pi * (38 + 45 * np.exp(-t * 9)) * t) * 5)[:, None] + (bp(R.standard_normal(len(t)), 600, 2600) * e)[:, None] * .5; save("sting", lp(rev(y, 3, .5, 2500), 6000), .95)
+t = T(4.5); y = sum(np.sin(2 * np.pi * f * t + 2 * np.sin(2 * np.pi * .8 * t)) for f in (61, 64.8, 122.6)) * np.sin(np.pi * t / 4.5) ** 2; save("dread", rev(y + lp(R.standard_normal(len(t)), 160) * np.sin(np.pi * t / 4.5) ** 2 * 3, 2, .4, 900), .8)
+def br(s, lo, hi, a): t = T(s); return bp(R.standard_normal(len(t)), lo, hi) * np.sin(np.pi * t / s) ** 1.4 * a
+save("breath", mix(3.4, [(.1, 1, br(1.1, 700, 2600, 1)), (1.55, .8, br(1.5, 350, 1500, 1))]), .4)
+# утро: птицы
+n = 30 * SR; y = np.zeros((n, 2)); r = np.random.default_rng(5)
+for b in range(26):
+    f0 = r.uniform(2400, 5200); k = r.uniform(.5, 28); pn = r.uniform(.15, .85); g = 10 ** r.uniform(-1.4, 0); m = r.integers(3, 9); dl = r.uniform(.07, .2); sw = r.uniform(-900, 900); du = r.uniform(.04, .11)
+    for i in range(m): t = T(du); c = np.sin(2 * np.pi * np.cumsum(f0 + sw * t / du + 260 * np.sin(2 * np.pi * r.uniform(18, 40) * t)) / SR) * np.sin(np.pi * t / du) ** 1.5 * g; a = int((k + i * dl) * SR); c = c[:max(0, n - a)]; y[a:a + len(c), 0] += c * (1 - pn); y[a:a + len(c), 1] += c * pn
+y = rev(y, 1.8, .6, 5000)[:n]; save("birds", loop(y, 1.5), .5)

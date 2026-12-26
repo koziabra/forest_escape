@@ -6,6 +6,7 @@ func _initialize() -> void:
 	_run()
 func _run() -> void:
 	var m = load("res://Main.tscn").instantiate()
+	m.story_on = false
 	root.add_child(m)
 	while not m.ready_done: await process_frame
 	var p = m.player
