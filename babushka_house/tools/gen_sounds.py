@@ -1,110 +1,96 @@
-#!/usr/bin/env python3
-"""Синтез всех звуков. Запуск: python3 tools/gen_sounds.py"""
-import numpy as np, os, subprocess, wave
-from scipy.signal import butter, sosfilt, fftconvolve
-SR = 32000; OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sounds"); os.makedirs(OUT, exist_ok=True)
-R = np.random.default_rng(7)
-def bp(x, lo, hi, o=2): return sosfilt(butter(o, [lo, hi], "band", fs=SR, output="sos"), x, axis=0)
-def lp(x, f, o=2): return sosfilt(butter(o, f, fs=SR, output="sos"), x, axis=0)
-def T(s): return np.arange(int(s * SR)) / SR
-def slow(n, per, seed):
-    r = np.random.default_rng(seed); k = max(4, int(n / SR / per)); p = r.random(k); p = np.append(p, p[0]); x = np.linspace(0, k, n, endpoint=False); i = x.astype(int); t = x - i; t = t * t * (3 - 2 * t); return p[i] * (1 - t) + p[i + 1] * t
-def loop(x, f=2.0):
-    n = int(f * SR); a = x[:n]; b = x[-n:]; t = np.linspace(0, 1, n); t = t[:, None] if x.ndim > 1 else t; y = x[:-n].copy(); y[:n] = a * np.sqrt(t) + b * np.sqrt(1 - t); return y
-def rev(x, s=1.6, wet=.3, f=3500):
-    n = int(s * SR); ir = np.stack([lp(R.standard_normal(n), f) * np.exp(-np.arange(n) / SR * 6.9 / s) for _ in range(2)], 1); ir /= np.sqrt((ir ** 2).sum(0)); x2 = x if x.ndim > 1 else np.stack([x, x], 1)
-    w = np.stack([fftconvolve(x2[:, i], ir[:, i]) for i in range(2)], 1); w[:len(x2)] *= wet; w[len(x2):] *= wet; w[:len(x2)] += x2; return w
-def save(n, x, pk=.8):
-    x = x / (np.abs(x).max() + 1e-9) * pk; ch = 1 if x.ndim == 1 else x.shape[1]; p = f"{OUT}/{n}.wav"
-    with wave.open(p, "wb") as f: f.setnchannels(ch); f.setsampwidth(2); f.setframerate(SR); f.writeframes((x * 32767).astype("<i2").tobytes())
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", p, "-c:a", "libvorbis", "-q:a", "4", p[:-3] + "ogg"], check=True); os.remove(p)
-def wind(s, lo, hi, seed):
-    n = int(s * SR); out = []
+"""Звуки игры из настоящих записей (все CC0, см. sounds/CREDITS.md). Нужны numpy, scipy, ffmpeg.
+SND_ESC — папка audio набора ESC-50 (github.com/karolpiczak/ESC-50, только клипы с пометкой CC0),
+SND_GSE — папка public/sounds npm-пакета game-sound-effects. python gen_sounds.py [имя ...]"""
+import numpy as np, subprocess, os, sys, re
+from scipy.signal import butter, sosfilt, sosfiltfilt, resample_poly, fftconvolve
+SR = 32000; R = np.random.default_rng(7); OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../sounds"); E, G = os.environ["SND_ESC"], os.environ["SND_GSE"]; USED = set(); ONLY = sys.argv[1:]
+def rd(n):
+    USED.add(n); f = f"{G}/{n}.mp3" if "/" in n else f"{E}/{n}.wav"
+    x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout, "<f4").astype(float); nz = np.nonzero(np.abs(x) > 1e-4)[0]; x = x[nz[0]:nz[-1] + 1]; return x / np.abs(x).max()
+def flt(x, f, kind, o=2): return sosfiltfilt(butter(o, f, kind, fs=SR, output="sos"), x)
+def hp(x, f): return flt(x, f, "high")
+def lp(x, f): return flt(x, f, "low")
+def pit(x, k): q = int(round(1000 / k)); return resample_poly(x, q, 1000)          # k < 1 — ниже и медленнее
+def cut(x, a, b, fi=.004, fo=.06): x = x[int(a * SR):int(b * SR)].copy(); n, m = max(int(fi * SR), 1), min(int(fo * SR), len(x)); x[:n] *= np.linspace(0, 1, n); x[-m:] *= np.linspace(1, 0, m) ** 1.5; return x
+def nrm(x, pk=1.): return x / np.abs(x).max() * pk
+def gate(x, thr=-38, soft=14):       # убираем шум записи: приглушаем то, что тише порога, по полосам
+    n = 1024; h = 256; w = np.hanning(n); P = np.pad(x, (n, n)); k = (len(P) - n) // h; F = np.array([np.fft.rfft(P[i * h:i * h + n] * w) for i in range(k)]); M = np.abs(F); fl = np.percentile(M, 12, 0) * 1.8 + M.max() * 10 ** (thr / 20) * .1; g = np.clip((M / fl - 1) / 1.6, .03, 1); g = (g + np.roll(g, 1, 0) + np.roll(g, -1, 0)) / 3
+    y = np.zeros(len(P)); s = np.zeros(len(P))
+    for i in range(k): y[i * h:i * h + n] += np.fft.irfft(F[i] * g[i], n) * w; s[i * h:i * h + n] += w * w
+    return (y / np.maximum(s, .1))[n:n + len(x)]
+def hits(x, gap=.22, lvl=.22):       # начала ударов
+    n = 160; e = np.sqrt(np.convolve(x ** 2, np.ones(n) / n, "same"))[::n]; e /= e.max(); o = []; last = -9
+    for i in range(2, len(e) - 1):
+        if e[i] > lvl and e[i] > 1.9 * e[max(0, i - 6):i - 1].mean() and (i - last) * n / SR > gap: o.append(max(i - 3, 0) * n); last = i
+    return o
+def slices(x, ln, **k): return [cut(x, a / SR, min(a / SR + ln, len(x) / SR), .002, ln * .45) for a in hits(x, **k) if a / SR + ln * .6 < len(x) / SR]
+def shelf(x, f, k): return hp(x, 70) + k * hp(x, f)       # чтобы низкий звук был слышен и в телефоне
+def ir(s, f, seed): t = np.arange(int(s * SR)) / SR; return lp(np.random.default_rng(seed).standard_normal(len(t)), f) * np.exp(-t * 6.5 / s)
+def room(x, wet=.22, s=.45, f=3200): r = ir(s, f, 5); r /= np.sqrt((r ** 2).sum()); y = np.concatenate([x, np.zeros(len(r) - 1)]); return y + fftconvolve(x, r)[:len(y)] * wet
+def mix(s, L): y = np.zeros(int(s * SR)); [np.add.at(y, slice(int(a * SR), min(int(a * SR) + len(x), len(y))), x[:max(0, len(y) - int(a * SR))] * g) for a, g, x in L]; return y
+def bed(src, s, seed, seg=3.6, pits=(1,)):        # длинный фон из коротких записей: куски в случайном порядке с плавными стыками, замкнуто в петлю
+    r = np.random.default_rng(seed); n = int(s * SR); y = np.zeros((n, 2)); h = seg / 2; k = int(round(s / h)); h = s / k; m = int(h * 2 * SR); w = np.sin(np.pi * np.arange(m) / m); src = [pit(x, p) for x in src for p in pits]
+    src = [x / np.sqrt((x ** 2).mean()) for x in src if len(x) > m + 100]
     for c in range(2):
-        x = R.standard_normal(n); g = slow(n, 3.5, seed) * .7 + .3 * slow(n, 1.1, seed + 1 + c); y = lp(bp(x, lo, hi), hi) * (.25 + g ** 2)
-        for k, f in enumerate((310, 460, 690)): y += bp(x, f * .97, f * 1.03, 1) * np.clip(slow(n, 4, seed + 5 + k) - .55, 0, 1) ** 1.5 * 2.2
-        out.append(y)
-    return np.stack(out, 1)
-save("wind_out", loop(wind(42, 70, 520, 1)), .75)
-n = int(42 * SR); w = lp(wind(42, 50, 190, 30), 260); save("wind_in", loop(w), .7)
-# низкий давящий гул дома
-t = T(42); d = sum(np.sin(2 * np.pi * f * t + 2 * np.sin(2 * np.pi * .04 * t + i)) * (.4 + .6 * slow(len(t), 7, 50 + i)) * a for i, (f, a) in enumerate(((36.7, 1), (38.9, .8), (55, .5), (73.6, .35), (77.8, .25), (110.4, .1))))
-d = np.stack([d, np.roll(d, 900)], 1) + lp(np.random.default_rng(3).standard_normal((len(t), 2)), 90) * 1.2; save("drone", loop(d, 3), .7)
-# часы-ходики
-def tick(f, a):
-    t = T(.09); return a * (np.exp(-t * 130) * (np.sin(2 * np.pi * f * t) + .6 * np.sin(2 * np.pi * f * 2.7 * t)) + .35 * np.exp(-t * 45) * np.sin(2 * np.pi * 420 * t) + .5 * np.exp(-t * 900) * R.standard_normal(len(t)))
-x = np.zeros(4 * SR)
-for i in range(4):
-    for q, f, a in ((0, 2100, 1), (.5, 1700, .75)): k = int((i + q) * SR); y = tick(f * (1 + .01 * R.normal()), a); x[k:k + len(y)] += y
-save("clock", x, .7)
-# скрипы: импульсная последовательность (stick-slip) через резонансы дерева
-def creak(s, f0, f1, seed):
-    r = np.random.default_rng(seed); n = int(s * SR); x = np.zeros(n + 9000); ph = 0; i = 0; w = slow(n, .16, seed)
-    while i < n:
-        u = i / n; f = (f0 + (f1 - f0) * u) * (.6 + .9 * w[i]); x[i] += r.uniform(.5, 1) * np.sin(np.pi * u) ** .6; i += max(20, int(SR / f * r.uniform(.93, 1.07)))
-    y = sum(bp(x, f * .95, f * 1.05, 1) * a for f, a in ((340, 1), (610, .9), (980, .7), (1530, .5), (2350, .3))); return y
-for i, a in enumerate(((1.6, 30, 85, 1), (.9, 60, 25, 2), (2.4, 18, 60, 3), (.5, 90, 140, 4))): save(f"creak{i + 1}", rev(creak(*a), 1.0, .35), .7)
-# стук в глубине дома / доска осела
-t = T(.5); k = np.exp(-t * 17) * np.sin(2 * np.pi * (75 + 40 * np.exp(-t * 30)) * t) + .3 * np.exp(-t * 60) * lp(R.standard_normal(len(t)), 900); save("knock", rev(k, 1.8, .5, 1500), .8)
-# шаги
-def step(kind, seed):
-    r = np.random.default_rng(seed); t = T(.38); nz = r.standard_normal(len(t)); y = 0
-    if kind == "wood":
-        for dl, a in ((0, 1), (.10 + r.uniform(-.015, .015), .55)):
-            u = np.clip(t - dl, 0, 9); g = t >= dl; f = r.uniform(80, 105); y = y + a * g * (np.exp(-u * 26) * np.sin(2 * np.pi * f * u) + .55 * np.exp(-u * 48) * np.sin(2 * np.pi * f * 2.6 * u) + .22 * np.exp(-u * 75) * bp(nz, 300, 1900))
-        if seed % 3 == 0: c = creak(.25, 60, 110, seed)[:len(t)]; y = y + .25 * np.pad(c, (0, len(t) - len(c)))
-    else:
-        e = np.exp(-((t - .07) / .045) ** 2) + .7 * np.exp(-((t - .19) / .05) ** 2); gr = (r.random(len(t)) > .985) * r.standard_normal(len(t)); y = e * (bp(nz, 900, 5200) * .5 + bp(gr, 700, 6000) * 3.0) + np.exp(-t * 28) * np.sin(2 * np.pi * 62 * t) * .55
-    return y * np.minimum(1, (T(.38)[-1] - t) * 40)
-for i in range(5): save(f"step_wood{i + 1}", step("wood", 10 + i), .7); save(f"step_grass{i + 1}", step("grass", 30 + i), .55)
-# огонь в печи
-n = 16 * SR; nz = R.standard_normal(n); x = lp(nz, 180) * (.6 + .8 * slow(n, .4, 71)) * 1.0
-for i in range(150):
-    k = R.integers(0, n - 4000); L = R.integers(60, 900); a = R.random() ** 4 * 3 + .1; x[k:k + L] += a * np.exp(-np.arange(L) / L * 6) * R.standard_normal(L)
-save("fire", loop(bp(x, 50, 7000, 1), 1), .7)
-# далёкий вой собаки, филин
-def howl(s, f0, f1, seed):
-    t = T(s); u = t / s; f = f0 + (f1 - f0) * np.clip(u * 5, 0, 1) - 60 * np.clip(u - .7, 0, 1) * 3 + 5 * np.sin(2 * np.pi * 5 * t) * np.clip(u * 3 - .6, 0, 1); ph = 2 * np.pi * np.cumsum(f) / SR; return (np.sin(ph) + .35 * np.sin(2 * ph) + .12 * np.sin(3 * ph)) * np.sin(np.pi * u) ** .5
-x = np.concatenate([howl(2.6, 330, 520, 1), np.zeros(SR // 2), howl(3.3, 350, 560, 2)]); save("dog", lp(rev(x, 4, 1.3, 1400), 1300), .6)
-def hoot(f, s): t = T(s); return np.sin(2 * np.pi * f * t * (1 - .02 * t / s)) * np.sin(np.pi * t / s) ** .8
-g = np.zeros; x = np.concatenate([hoot(345, .55), g(int(.55 * SR)), hoot(340, .22), g(int(.08 * SR)), hoot(350, .22), g(int(.07 * SR)), hoot(335, 1.0)]); save("owl", lp(rev(x, 3, .8, 1500), 1500), .55)
-# листва/трава, лампа, дверь на ветру
-n = 22 * SR; a = np.stack([bp(R.standard_normal(n), 1800, 7000) * (.12 + slow(n, 2.2, 81) ** 3) for _ in range(2)], 1); save("leaves", loop(a), .5)
-t = T(8); b = (np.sin(2 * np.pi * 100 * t) + .6 * np.sin(2 * np.pi * 200 * t) + .4 * np.sin(2 * np.pi * 300 * t) + .25 * np.sin(2 * np.pi * 700 * t)) * (1 + .1 * R.standard_normal(len(t))); save("buzz", b, .5)
-t = T(.05); save("click", np.exp(-t * 260) * R.standard_normal(len(t)) + np.exp(-t * 160) * np.sin(2 * np.pi * 1900 * t), .5)
-# ---- звуки сюжета ----
-R = np.random.default_rng(77)
-def modal(fs, s, seed, br=.4, dec=9):      # звон предмета: набор затухающих частот
-    r = np.random.default_rng(seed); t = T(s); return sum(a * np.exp(-t * dec * (1 + .5 * i)) * np.sin(2 * np.pi * f * t + r.uniform(0, 6)) for i, (f, a) in enumerate(fs)) + br * np.exp(-t * 300) * r.standard_normal(len(t))
-def pot(f, s, seed, dec=9): return modal([(f, 1), (f * 2.32, .7), (f * 3.87, .55), (f * 5.21, .35), (f * 7.9, .2)], s, seed, .5, dec)
-def mix(L, evs):
-    x = np.zeros(int(L * SR))
-    for at, a, y in evs: k = int(at * SR); y = y[:len(x) - k]; x[k:k + len(y)] += a * y
-    return x
-room = lambda x: rev(x, .9, .35, 3800)
-save("dish1", room(mix(2.2, [(0, 1, pot(520, .8, 1)), (.13, .5, pot(905, .6, 2)), (.42, .7, pot(610, .8, 3)), (.55, .25, pot(1420, .4, 4))])), .8)
-save("dish2", room(mix(2.6, [(0, .5, bp(R.standard_normal(SR), 300, 2400) * np.sin(np.pi * T(1)) ** 2 * .3), (.9, 1, pot(330, 1.1, 5, 6)), (1.02, .35, pot(780, .5, 6)), (1.5, .3, pot(1180, .5, 7))])), .75)
-b = []; at = .0
-for i in range(11): b.append((at, .9 * .78 ** i, pot(690 + 12 * (i % 3), .5, 20 + i, 12))); at += .34 * .80 ** i
-n = int(1.6 * SR); roll = bp(R.standard_normal(n), 500, 3200) * (.5 + .5 * np.sin(2 * np.pi * np.cumsum(np.linspace(7, 3, n)) / SR)) * np.linspace(1, 0, n) ** 1.3 * .22
-save("dish3", room(mix(4.4, [(0, 1, pot(410, 1.0, 8, 7)), (.05, .8, pot(1250, .7, 9)), (.18, .7, pot(760, .8, 10))] + [(q + .3, a * .7, y) for q, a, y in b] + [(2.0, 1, roll)])), .85)
-t = T(1.0); sl = np.exp(-t * 13) * np.sin(2 * np.pi * (62 + 50 * np.exp(-t * 35)) * t) * 1.3 + np.exp(-t * 45) * lp(R.standard_normal(len(t)), 2200) + .4 * np.exp(-t * 22) * np.sin(2 * np.pi * 187 * t)
-save("door_close", room(mix(2.4, [(0, .35, creak(.7, 40, 120, 41)), (.75, 1.6, sl), (.83, .4, pot(300, .4, 42, 20))])), .9)
-save("door_open", room(mix(2.6, [(0, .5, pot(420, .2, 43, 40)), (.12, 1, creak(1.9, 24, 70, 44))])), .7)
-rat = bp(R.standard_normal(int(.35 * SR)), 900, 4200) * (.4 + .6 * (np.sin(2 * np.pi * 38 * T(.35)) > 0)) * .35
-save("lock", room(mix(1.5, [(0, 1, rat), (.33, 1.2, pot(240, .5, 45, 24)), (.36, .8, pot(610, .4, 46, 22)), (.62, .5, pot(500, .3, 47, 30))])), .85)
-t = T(1.0); lub = lambda f, d: np.exp(-T(.3) * d) * np.sin(2 * np.pi * f * T(.3) * (1 - .4 * T(.3))); save("heart", lp(mix(1.0, [(.02, 1, lub(58, 17)), (.30, .7, lub(70, 22))]), 220), .85)
-# «удар» при виде существа: гулкий низ, нестройные струны, свист дыхания
-t = T(7); e = np.minimum(t * 14, 1) * np.exp(-t * .55); y = np.zeros((len(t), 2))
-for i, f in enumerate((92.5, 98, 185, 196.7, 311, 329, 349, 622, 661, 698, 740, 1244, 1318)):
-    for c in range(2): v = f * (1 + .006 * np.sin(2 * np.pi * (4.7 + .3 * i) * t + c * 2 + i) + .02 * np.exp(-t * 5)); ph = 2 * np.pi * np.cumsum(v) / SR; y[:, c] += (np.sin(ph) + .5 * np.sin(2 * ph) + .33 * np.sin(3 * ph)) / (1 + i * .16) * (.7 + .3 * R.random())
-y = y * e[:, None] * .5 + (np.exp(-t * 2.2) * np.sin(2 * np.pi * (38 + 45 * np.exp(-t * 9)) * t) * 5)[:, None] + (bp(R.standard_normal(len(t)), 600, 2600) * e)[:, None] * .5; save("sting", lp(rev(y, 3, .5, 2500), 6000), .95)
-t = T(4.5); y = sum(np.sin(2 * np.pi * f * t + 2 * np.sin(2 * np.pi * .8 * t)) for f in (61, 64.8, 122.6)) * np.sin(np.pi * t / 4.5) ** 2; save("dread", rev(y + lp(R.standard_normal(len(t)), 160) * np.sin(np.pi * t / 4.5) ** 2 * 3, 2, .4, 900), .8)
-def br(s, lo, hi, a): t = T(s); return bp(R.standard_normal(len(t)), lo, hi) * np.sin(np.pi * t / s) ** 1.4 * a
-save("breath", mix(3.4, [(.1, 1, br(1.1, 700, 2600, 1)), (1.55, .8, br(1.5, 350, 1500, 1))]), .4)
-# утро: птицы
-n = 30 * SR; y = np.zeros((n, 2)); r = np.random.default_rng(5)
-for b in range(26):
-    f0 = r.uniform(2400, 5200); k = r.uniform(.5, 28); pn = r.uniform(.15, .85); g = 10 ** r.uniform(-1.4, 0); m = r.integers(3, 9); dl = r.uniform(.07, .2); sw = r.uniform(-900, 900); du = r.uniform(.04, .11)
-    for i in range(m): t = T(du); c = np.sin(2 * np.pi * np.cumsum(f0 + sw * t / du + 260 * np.sin(2 * np.pi * r.uniform(18, 40) * t)) / SR) * np.sin(np.pi * t / du) ** 1.5 * g; a = int((k + i * dl) * SR); c = c[:max(0, n - a)]; y[a:a + len(c), 0] += c * (1 - pn); y[a:a + len(c), 1] += c * pn
-y = rev(y, 1.8, .6, 5000)[:n]; save("birds", loop(y, 1.5), .5)
+        for i in range(k): x = src[r.integers(len(src))]; a = r.integers(len(x) - m); y[(int(i * h * SR) + np.arange(m)) % n, c] += x[a:a + m] * w * r.uniform(.75, 1.15)
+    return y * [1, 1] + y[:, ::-1] * .35
+def save(n, x, pk=.8):
+    if ONLY and not any(re.fullmatch(o, n) for o in ONLY): return
+    x = x / np.abs(x).max() * pk; ch = 1 if x.ndim == 1 else 2
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", str(ch), "-i", "-", "-c:a", "libvorbis", "-q:a", "4", "-map_metadata", "-1", f"{OUT}/{n}.ogg"], input=x.astype("<f4").tobytes(), check=True); print(n, "%.2f с" % (len(x) / SR), flush=True)
+def flat(y, a=.6): e = np.sqrt(np.convolve((y if y.ndim == 1 else y.mean(1)) ** 2, np.ones(SR) / SR, "same")) + 1e-3; g = (e / e.mean()) ** -a; return y * (g if y.ndim == 1 else g[:, None])
+Q, C, I = "opengameart/", "rpg-audio/", "impact-sounds/"
+# ---- шаги: старые половицы (со скрипом) и листва с гравием
+w = [nrm(s) for n in ("4-198962-A-25", "4-198962-B-25") for s in slices(gate(hp(rd(n), 55)), .42, gap=.35)]; sq = [nrm(s) for s in slices(gate(hp(rd("5-51149-A-25"), 60)), .40, gap=.3)]; w = sorted(w, key=lambda s: -(s ** 2).sum())[:8]
+print("срезов: дерево", len(w), "скрип", len(sq))
+for i in range(8): x = w[i % len(w)]; q = sq[(i * 3) % len(sq)]; save(f"step_wood{i + 1}", nrm(shelf(mix(.46, [(0, 1, x), (.012, .55 if i % 3 else .95, q)]), 280, 1.6)), .75)
+g = [nrm(s) for n in ("4-218304-A-25", "4-218304-B-25") for s in slices(hp(gate(rd(n)), 140), .40, gap=.35, lvl=.15)]; g = sorted(g, key=lambda s: (s[-len(s) // 3:] ** 2).sum() / (s ** 2).sum())[:8]
+for i in range(8): x = g[i % len(g)]; save(f"step_grass{i + 1}", mix(.42, [(0, 1, x), (0, .35, lp(nrm(cut(rd(Q + "leaves-2"), i * .15, i * .15 + .35, .03, .2)), 6000))]), .6)
+# ---- ветер, лес, дом
+save("wind_out", flat(bed([hp(rd(n), 40) for n in ("3-117504-A-16", "3-117504-B-16")], 40, 1, 4.2, (1, .84)) + .6 * bed([hp(rd(Q + "wind-4"), 60)], 40, 11, 5, (1, .9)), .3), .75)
+wi = bed([rd("5-179496-A-16"), rd("5-179496-B-16")], 40, 2, 4.4, (1, .8, .9)); ro = bed([rd("5-117773-A-16")], 40, 3, 4, (1, .7)); save("wind_in", np.stack([lp(wi[:, c], 900) * .8 + lp(ro[:, c], 300) * .8 for c in (0, 1)], 1), .7)
+save("leaves", flat(bed([hp(rd("1-29532-A-16"), 700)], 24, 4, 3.8, (1, .9, 1.1)), .2), .5)
+ro = bed([rd("5-117773-A-16")], 36, 6, 6, (.33, .42)); save("drone", np.stack([lp(ro[:, c], 170) for c in (0, 1)], 1), .7)
+save("fire", flat(bed([hp(rd(n), 90) for n in ("3-158476-A-12", "4-182368-A-12")], 20, 8, 4).mean(1), .3), .75)
+save("crickets", bed([hp(rd("4-181362-A-13"), 1500), hp(rd("4-202749-A-13"), 1500)], 24, 9, 4), .4)
+b = bed([hp(rd(n), 900) for n in ("4-223127-A-14", "3-181132-A-14", "4-182795-A-14")], 30, 10, 4.4); b = b / np.abs(b).max()
+cr = room(lp(hp(gate(rd("1-75162-A-9")), 400), 3500), 1.2, 2.2); th = room(hp(gate(rd("2-122616-A-14")), 1200), .7, 1.4)
+for x, a, l, r in ((th, 3, .45, .18), (cr, 13, .10, .32), (th, 20, .12, .3)): b[(int(a * SR) + np.arange(len(x))) % len(b)] += nrm(x)[:, None] * [l, r]
+save("birds", b, .55)
+# ---- часы: тик-так из настоящего хода
+x = hp(gate(rd("1-62849-A-38")), 120); k = slices(x, .22, gap=.3, lvl=.2); k = sorted(k, key=lambda s: -np.abs(s).max())[:2]; save("clock", mix(4, [(i, .95 if i % 2 else 1, lp(nrm(k[i % 2]) if i % 2 else pit(nrm(k[0]), .93), 7000)) for i in range(4)]), .7)
+# ---- скрипы дома, кровати, досок
+a, b2, k1, k2, pr, dr = (gate(hp(rd(n), 90)) for n in ("2-91912-A-33", "2-91912-B-33", "3-103401-A-33", "3-103401-D-33", "5-191497-A-33", "3-94355-A-33"))
+save("creak1", room(cut(b2, 2.2, 3.7, .05, .3)), .7); save("creak2", room(nrm(cut(k1, .25, 1.05, .03, .2))), .7); save("creak3", room(pit(cut(dr, .15, 2.7, .08, .5), .86)), .7); save("creak4", room(cut(pr, 2.9, 4.1, .05, .2)), .7); save("creak5", room(cut(a, .1, 1.1, .05, .25)), .6); save("creak6", room(pit(cut(b2, .3, 1.15, .04, .2), .8)), .7)
+# ---- глухой стук в стене; тяжёлый шаг по крыльцу
+kn = slices(rd("3-144510-A-30"), .3, gap=.12); save("knock", room(lp(pit(nrm(kn[0]), .72), 1500), .5, .7), .7)
+for i in range(3): save(f"thud{i + 1}", room(mix(1.1, [(0, 1, shelf(lp(pit(nrm(w[i]), .62), 1300), 220, 1.0)), (.0, .9, nrm(lp(rd(f"{Q}ground_slam-{(1, 4, 3)[i]}"), 260))), (.10, .5, pit(nrm(sq[(i * 2 + 1) % len(sq)]), .7))]), .35, .6, 1500), .85)
+# ---- посуда
+d1, d3, p3, p5, p2, m1, m2, m3 = (rd(n) for n in (Q + "dishes-1", Q + "dishes-3", "freesound/porcelain-3", "freesound/porcelain-5", "freesound/porcelain-2", C + "metalPot1", C + "metalPot2", C + "metalPot3"))
+save("dish1", room(mix(2.6, [(0, .8, d1), (1.25, .7, p3), (1.62, .25, p5)]), .35, .7), .8)
+save("dish2", room(mix(2.6, [(0, 1, m1), (.55, .5, p2), (1.05, .7, d3), (1.35, .35, m3)]), .35, .7), .85)
+ro = [(1.15 + i * .085 + .0022 * i * i, .30 * (1 - i / 26) * (1 + .3 * np.sin(i * 1.7)), pit(cut(nrm(m1), .52, .60, .001, .05), 1 + .05 * np.sin(i))) for i in range(24)]
+save("dish3", room(mix(4.2, [(0, 1, m2), (.02, .7, nrm(lp(rd(I + "impactMetal_heavy_000"), 5000))), (.16, .6, p2), (.36, .75, m3), (.62, .45, m1), (.98, .4, pit(m2, 1.12))] + ro + [(3.3, .25, pit(m3, .9))]), .35, .7), .9)
+# ---- дверь, засов
+op = gate(hp(rd("4-107117-A-33"), 80)); cl = gate(rd("4-132839-A-33")); la, uc, u2, u3, mc = (rd(n) for n in (C + "metalLatch", Q + "unlock-2", Q + "unlock-1", Q + "unlock-3", C + "metalClick")); do = rd("2-118624-A-30")
+save("door_open", room(mix(2.7, [(0, .8, la), (.05, .5, nrm(cut(do, 0, .35))), (.16, .9, nrm(cut(op, .4, 2.3, .06, .5)))]), .25, .6), .75)
+save("door_close", room(mix(1.9, [(.02, .45, nrm(cut(cl, .5, 1.25, .05, .12))), (.74, 1, nrm(lp(rd(C + "doorClose_4"), 4500))), (.75, .9, nrm(lp(pit(nrm(kn[1]), .55), 700))), (.77, .5, nrm(cut(do, .2, .8))), (.86, .25, la)]), .4, .8, 2500), .95)
+save("lock", room(mix(1.4, [(0, .45, uc), (.22, .5, u3), (.33, 1, la), (.35, .7, nrm(lp(kn[0], 1800))), (.42, .4, mc)]), .3, .5), .85)
+save("click", cut(nrm(rd("ui-audio/switch2")), 0, .12, .001, .04), .5)
+for i in range(3): save(f"cloth{i + 1}", lp(rd(f"{C}cloth{i + 1}"), 5000), .5)
+# ---- дальние голоса
+o = hp(gate(rd("freesound/owl-1")), 150); save("owl", room(o, .9, 2.4, 1500), .6); d = lp(hp(gate(rd("2-122104-A-0")), 200), 1800); save("dog", room(d, .9, 2.6, 1200), .6); save("howl", room(lp(rd("freesound/wolf_howl-1"), 1300), 1.2, 3.2, 1000), .55)
+# ---- тело и страх
+h = lp(rd(Q + "heartbeat-1"), 220); q = hits(h, .1, .2); print("удары сердца", [round(z / SR, 2) for z in q]); one = nrm(cut(h, q[0] / SR, q[0] / SR + .17, .004, .08)); q = mix(.82, [(.02, 1, one), (.27, .7, pit(one, 1.12))]); save("heart", lp(np.tanh(q * 3) + .5 * np.abs(q), 420) - np.mean(np.abs(q)) * .5, .85)
+b = hp(gate(rd("3-166125-A-23"), -30), 260); save("breath", cut(b, 0, 4.8, .1, .3), .5)
+sl = pit(gate(rd("4-132839-A-33")), .27); lo = lp(rd("5-117773-A-16"), 220); ev = lambda x, p: x * np.sin(np.pi * np.linspace(0, 1, len(x)) ** p) ** 1.5
+save("dread", mix(7, [(0, .8, nrm(ev(cut(lp(sl, 700), 2, 9), 1.6))), (1, .7, nrm(ev(pit(lo, .8), 1.4)))]), .8)
+sl2 = pit(gate(rd("2-91912-B-33")), .22)
+save("sting", shelf(mix(7.5, [(0, 1, nrm(rd(Q + "sting-4"))), (0, .7, nrm(rd(Q + "sting-2"))), (0, .9, nrm(lp(pit(rd(Q + "ground_slam-2"), .4), 400))), (.1, .5, nrm(ev(cut(lp(sl2, 1600), 9.5, 16), .5))), (.2, .5, nrm(ev(pit(lo, .75), .6)))]), 260, 1.8), .95)
+t = np.arange(8 * SR) / SR; b = sum(a * np.sin(2 * np.pi * f * t + p) for f, a, p in ((100, 1, 0), (200, .6, 1), (300, .4, 2), (400, .3, .5), (700, .2, 1.5), (1100, .1, 0))); save("buzz", b * (1 + .12 * np.sin(2 * np.pi * .5 * t)) + .1 * hp(R.standard_normal(len(t)), 2000), .5)       # гул лампочки — сеть 50 Гц
+if not ONLY:
+    L = dict(re.findall(r"\[(\S+?)\.ogg\]: clip derived from (.+?) \[CC0\]", open(E + "/../LICENSE").read()))
+    with open(OUT + "/CREDITS.md", "w") as f:
+        f.write("# Откуда звуки\n\nВсе записи — CC0 (общественное достояние): можно свободно использовать, указывать авторов не обязательно. Спасибо им!\n\n## Freesound, через набор ESC-50 (github.com/karolpiczak/ESC-50)\n")
+        for n in sorted(u for u in USED if "/" not in u): f.write(f"- {L[n.rsplit('-', 1)[0]]}\n")
+        f.write("\n## Kenney (kenney.nl), OpenGameArt и Freesound, через npm-пакет game-sound-effects\n" + "".join(f"- {n}\n" for n in sorted(u for u in USED if "/" in u)))

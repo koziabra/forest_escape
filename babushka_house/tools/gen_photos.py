@@ -106,11 +106,11 @@ def wedding():
 def family():
     person("male", "old", "skin_middleage_caucasian_male_bare.jpg", (-1.0, 1.1, 1.2), SUIT, hair="short02", hcol=(.8, .8, .8), brows="eyebrow002", eyes="brownlight", young=.45, cloth=(.45, .45, .45), bcol=(.7, .7, .7), weight="minweight", ctex="", det={"nose/nose-hump-incr": .5, "cheek/*-cheek-bones-incr": .5, "ears/*-ear-scale-incr": .6, "nose/nose-scale-vert-incr": .3})
     person("female", "old", "skin_middleage_caucasian_female_bare.jpg", (1.0, 1.0, .85), "outfit_female_elegantsuit01", brows="eyebrow006", eyes="grey", young=.45, cloth=(.5, .5, .5), kerchief=(.55, .54, .52), bcol=(.8, .8, .8), det={"nose/nose-volume-incr": .4, "head/head-round": .5, "head/head-fat-incr": .3})
-    person("male", "child", "skin_young_caucasian_male_bare.jpg", (-.95, -.6, -1.2), "outfit_male_casualsuit04", hair="short04", hcol=(1.4, 1.4, 1.4), brows="eyebrow006", eyes="blue", cloth=(1., 1., 1.), det={"ears/*-ear-scale-incr": .6})
-    person("female", "child", "skin_young_caucasian_female_bare.jpg", (.9, -.6, -1.4), "outfit_female_elegantsuit01", kerchief=(.42, .41, .39), seed=3, brows="eyebrow006", eyes="grey", cloth=(1.7, 1.7, 1.7)); studio(0, -.35, 6.4, key=.95, side=1)
+    person("male", "child", "skin_young_caucasian_male_bare.jpg", (-.95, -.6, -1.2), "outfit_male_casualsuit04", hair="short04", hcol=(1.4, 1.4, 1.4), brows="eyebrow006", eyes="blue", cloth=(.16, .16, .16), det={"ears/*-ear-scale-incr": .6})
+    person("female", "child", "skin_young_caucasian_female_bare.jpg", (.9, -.6, -1.4), "outfit_female_elegantsuit01", kerchief=(.42, .41, .39), seed=3, brows="eyebrow006", eyes="grey", cloth=(.30, .30, .30)); studio(0, -.35, 6.4, key=.95, side=1)
 
 def age(im, seed, tone):
-    """чёрно-белый отпечаток 50-х: зерно, выцветание, виньетка, пятна, царапины, излом"""
+    """старый заброшенный отпечаток: зерно, выцветание, потёки воды, плесень, грязь, потёртости до бумаги, сгибы, оторванный угол"""
     r = np.random.default_rng(seed); n = im.shape[0]; y, x = np.mgrid[0:n, 0:n] / n; k = n / 512
     g = (im / 255) ** 2.2 @ np.array([.22, .62, .16]); g = np.clip(g, 0, 1) ** (1 / 2.2)                     # ортохром: губы темнее, глаза светлее
     g = g * .97 + .22 * np.clip(gf(g, 9 * k) - .55, 0, 1); g = gf(g, .55 * k); g = np.clip((g - .06) * 1.08, 0, 1); g = g * g * (3 - 2 * g) * .55 + g * .45
@@ -118,14 +118,37 @@ def age(im, seed, tone):
     g += gf(r.standard_normal((n, n)), .8 * k) * .055 * (.4 + 1.6 * g * (1 - g) * 2)
     f = gf(r.standard_normal((n, n)), 60 * k); f /= f.std(); s = gf(r.standard_normal((n, n)), 14 * k); s /= s.std(); g = .11 + g * .76 + f * .018; edge = np.clip(np.hypot((x - .5) * 1.5, (y - .5) * 1.5) - .55, 0, 1); stain = np.clip(gf(s, 6 * k) * .5 + f * .6 + edge * 2.2 - 1.1, 0, 1) * .5
     c = np.stack([g ** .93, g * .955, g ** 1.12 * .86], -1); c *= 1 - stain[..., None] * np.array([.10, .20, .34])
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFilter
+    N = lambda q: (lambda a: a / a.std())(gf(r.standard_normal((n, n)), q * k)); A = lambda a, lo, hi: np.clip((a - lo) / (hi - lo), 0, 1); mixc = lambda c, col, m: c * (1 - m[..., None]) + np.array(col) * m[..., None]
+    n60, n25, n9, n3, n1 = N(60), N(25), N(9), N(3), N(1); ex = np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y))                       # ex — расстояние до края
+    face = np.clip(1 - np.hypot((x - .5) / .30, (y - .42) / .34), 0, 1) ** .5                                                          # лица портим меньше, чтобы остались узнаваемы
+    # выгорание полосами и пожелтение
+    fade = A(n60 + .8 * (x if seed % 2 else 1 - x), .3, 2.2) * .38; c = mixc(c, (.60, .53, .39), fade); c = c * np.array([1., .93, .78])
+    # потёки воды: пятна с тёмной каймой
+    for _ in range(4):
+        cx, cy = r.uniform(.05, .95), r.choice([r.uniform(-.05, .15), r.uniform(.75, 1.05)]); q = np.hypot((x - cx) / r.uniform(.16, .34), (y - cy) / r.uniform(.14, .30)) + n25 * .10 + n9 * .03; rim = np.exp(-((q - 1) / .035) ** 2) * A(n25, -1.2, .6); c = mixc(c, (.30, .20, .10), rim * .60); c = mixc(c, (.42, .31, .17), (q < 1) * .26)
+    # плесень и рыжие точки
+    mold = A(n9 * .6 + n3 * .55 + n60 * .5 + A(.16 - ex, 0, .16) * 1.9, 1.75, 2.6) * (1 - .75 * face); c = mixc(c, (.075, .075, .055), mold * .80); fox = A(n3 + n25 * .7, 2.35, 2.9) * (1 - .5 * face); c = mixc(c, (.34, .17, .06), fox * .7)
+    # въевшаяся грязь к краям, пыль, жирные следы пальцев
+    grime = A(n25 * .30 + n9 * .22 + A(.24 - ex, 0, .24) * 1.7, .25, 1.6); c = c * (1 - .72 * grime[..., None] * np.array([.86, .93, 1.])); c *= 1 - .10 * A(n1, .8, 2.2)[..., None]
+    for _ in range(3):
+        a, b = r.uniform(.12, .88), r.choice([r.uniform(.08, .2), r.uniform(.7, .9)]); u = r.uniform(0, 3); px, py = (x - a) * math.cos(u) + (y - b) * math.sin(u), -(x - a) * math.sin(u) + (y - b) * math.cos(u); m = np.clip(1 - np.hypot(px / .032, py / .046), 0, 1) ** .5 * A(n3, -1.5, .5); c = mixc(c, (.16, .12, .08), m * .42)
+    # потёртости: эмульсия стёрлась до бумаги — по краям, углам, сгибам
     d = Image.new("L", (n, n)); q = ImageDraw.Draw(d)
-    for _ in range(16):
-        a, b = r.uniform(0, n, 2); l, t = r.uniform(.01, .10) * n, r.normal(1.5, .5); q.line([a, b, a + math.cos(t) * l, b + math.sin(t) * l], fill=int(r.uniform(60, 190)), width=1)
-    for _ in range(50): a, b = r.uniform(0, n, 2); w = r.uniform(.3, 1.3) * k; q.ellipse([a - w, b - w, a + w, b + w], fill=int(r.uniform(60, 220)))
-    cx, cy, u = [(.93, .90, .8), (.06, .92, 2.3), (.94, .07, 2.4), (.05, .08, .75)][seed % 4]; e = (x - cx) * math.sin(u) - (y - cy) * math.cos(u) + .006 * np.sin(x * 40); cr = np.exp(-(e / .0022) ** 2) * np.clip(1 - np.hypot(x - cx, y - cy) / .22, 0, 1) ** .5
-    w = np.clip(np.asarray(d.filter(__import__("PIL.ImageFilter").ImageFilter.GaussianBlur(.4)), float) / 255 * .5 + cr * .8, 0, 1)[..., None]; c = c * (1 - w) + np.array([.80, .76, .66]) * w
-    return (np.clip(c, 0, 1) * 255).astype(np.uint8)
+    for _ in range(90):
+        a, b = r.uniform(0, n, 2); l, t = r.uniform(.01, .16) * n, r.normal(1.2, .8); p = [(a, b)]
+        for _ in range(4): t += r.normal(0, .06); a += math.cos(t) * l / 4; b += math.sin(t) * l / 4; p.append((a, b))
+        q.line(p, fill=int(r.uniform(40, 200)), width=int(r.choice([1, 1, 2])))
+    for _ in range(170): a, b = r.uniform(0, n, 2); w = r.uniform(.3, 1.6) * k; q.ellipse([a - w, b - w, a + w * r.uniform(.6, 2), b + w], fill=int(r.uniform(60, 230)))
+    sc = np.asarray(d.filter(ImageFilter.GaussianBlur(.5)), float) / 255 * .62
+    fold = np.zeros((n, n)); dark = np.zeros((n, n))
+    for cx, cy, u, ln in ([(.5, .985 - .42 * (seed % 2), .02, 9)] if seed in (1, 2) else [(.30 + .4 * (seed % 2), .5, 1.55, 9)]) + [((.93, .90, .8, .30), (.06, .92, 2.3, .34), (.94, .07, 2.4, .32), (.05, .08, .75, .36))[(seed + j) % 4] for j in range(2)]:
+        e = (x - cx) * math.sin(u) - (y - cy) * math.cos(u) + .0022 * n9 + .001 * n3; m = np.clip(1 - np.hypot(x - cx, y - cy) / ln, 0, 1) ** .4; fold = np.maximum(fold, (np.exp(-(e / .0030) ** 2) * A(n9, -1.8, .6) + np.exp(-(e / .012) ** 2) * A(n3 + n9 * .5, .5, 1.6)) * m); dark = np.maximum(dark, np.exp(-((e - .009) / .010) ** 2) * m)
+    c *= 1 - .45 * dark[..., None]; rub = A(.030 - ex + n9 * .010 + n3 * .006, .004, .016); rub = np.maximum(rub, A(n25 * .7 + n3 * .55 + n1 * .25, 2.05, 2.5) * (1 - .8 * face)); w = np.clip(np.maximum(np.maximum(sc, fold * .92), rub * .9), 0, 1); c = mixc(c, (.60, .535, .415), w * (.72 + .12 * np.clip(n3, -1, 1)))
+    # оторванный уголок
+    if seed in (0, 3):
+        cx, cy = ((0, 1), None, None, (1, 0))[seed]; e = np.abs(x - cx) * .9 + np.abs(y - cy) + n9 * .006 + n3 * .003; c = mixc(c, (.64, .57, .45), A(.150 - e, 0, .004)); c = mixc(c, (.085, .065, .045), A(.128 - e, 0, .003))
+    return (np.clip(c * .94, 0, 1) * 255).astype(np.uint8)
 def atlas():
     from PIL import Image
     o = Image.new("RGB", (2048, 2048))

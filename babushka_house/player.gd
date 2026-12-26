@@ -33,6 +33,8 @@ var lying := false          # лежит в кровати
 var lie_k := 0.0
 signal act                  # нажата кнопка действия
 var last_step := -1
+var body: Body               # видимое тело
+var stride := 0.75          # длина шага
 var move_id := -1
 var look_id := -1
 var origin := Vector2.ZERO
@@ -99,7 +101,7 @@ func _ready() -> void:
 	click.stream = load("res://sounds/click.ogg")
 	click.volume_db = -12.0
 	add_child(click)
-	for i in 5:
+	for i in 8:
 		snd.wood.append(load("res://sounds/step_wood%d.ogg" % (i + 1)))
 		snd.grass.append(load("res://sounds/step_grass%d.ogg" % (i + 1)))
 	head.global_position = global_position + Vector3(0, EYE, 0)
@@ -133,6 +135,8 @@ func toggle() -> void:
 	if not has_torch:
 		return
 	click.play()
+	if body:
+		body.press = 1.0
 	set_torch(not on)
 
 
@@ -237,13 +241,14 @@ func _process(dt: float) -> void:
 	pitch_s = lerpf(pitch_s, pitch, k)
 	var sp := Vector2(velocity.x, velocity.z).length()
 	amp = lerpf(amp, clampf(sp / SPEED, 0, 1), 1.0 - exp(-dt * 7.0))
-	bob += dt * (3.9 + 1.0 * amp) * float(sp > 0.15) * 1.15
+	stride = lerpf(0.48, 0.80, clampf(sp / SPEED, 0, 1))
+	bob += dt * PI * sp / stride * float(sp > 0.15)
 	var half := int(floor((bob + PI * 0.5) / PI))
 	if half != last_half and sp > 0.3:
 		last_half = half
 		_step()
-	var by := -absf(cos(bob)) * 0.034 * amp + sin(t * 1.35) * 0.0035
-	var bx := sin(bob) * 0.017 * amp
+	var by := -absf(sin(bob)) * 0.034 * amp + sin(t * 1.35) * 0.0035
+	var bx := cos(bob) * 0.017 * amp
 	var base := get_global_transform_interpolated().origin
 	var y := base.y + EYE if lie_k > 0.0 else lerpf(head.global_position.y, base.y + EYE, 1.0 - exp(-dt * 12.0))   # сглаживаем ступени
 	if absf(y - base.y - EYE) > 0.6:
@@ -256,10 +261,12 @@ func _process(dt: float) -> void:
 	cam.position = Vector3(bx, by, 0)
 	cam.rotation = Vector3(pitch_s + sin(t * 0.7) * 0.0025, sin(t * 0.53) * 0.003, -bx * 0.22 + lk * 0.16)
 	# фонарь отстаёт от взгляда — ощущение руки
-	var hand := cam.global_transform.translated_local(Vector3(0.20, -0.24, -0.05))
 	var q0 := torch.global_basis.get_rotation_quaternion()
 	var q1 := (cam.global_basis * Basis.from_euler(Vector3(0.018 + sin(t * 1.1) * 0.006 + by * 0.5, 0.030 + sin(t * 0.8) * 0.007 + bx * 0.8, 0))).get_rotation_quaternion()
-	torch.global_transform = Transform3D(Basis(q0.slerp(q1, 1.0 - exp(-dt * 9.0))), hand.origin)
+	torch.global_basis = Basis(q0.slerp(q1, 1.0 - exp(-dt * 9.0)))
+	if body:
+		body.update(dt, lk)
+		torch.global_position = body.lens
 	if on and ray.is_colliding():
 		var h := ray.get_collision_point()
 		var dist := h.distance_to(cam.global_position)
@@ -275,6 +282,8 @@ func place(p: Vector3, y: float) -> void:
 	yaw = y; yaw_s = y; pitch = 0.0; pitch_s = 0.0
 	reset_physics_interpolation()
 	head.global_position = p + Vector3(0, EYE, 0)
+	if body:
+		body.snap()
 
 
 func _step() -> void:

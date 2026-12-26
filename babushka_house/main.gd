@@ -40,6 +40,9 @@ func _ready() -> void:
 	add_child(player)
 	player.hud = hud
 	hud.player = player
+	player.body = Body.new()
+	player.add_child(player.body)
+	player.body.setup(player, world)
 	ambience = Ambience.new()
 	add_child(ambience)
 	ambience.setup(world, player)
@@ -56,6 +59,7 @@ func _ready() -> void:
 		story.setup(self)
 	else:
 		player.has_torch = true
+		player.body.hold = true
 		player.set_torch(true)
 		hud.reveal()
 

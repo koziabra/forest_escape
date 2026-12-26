@@ -11,6 +11,7 @@
 | Файл | Что делает |
 |---|---|
 | `story.gd` | сюжет сверху вниз: сцены, фразы, цели (тексты менять здесь) |
+| `body.gd` | тело героя: ноги, руки, фонарь в кулаке, поза лёжа |
 | `creature.gd` | существо: дыхание, поворот головы, глаза |
 | `main.gd` | сборка сцены; `TOD` — свет утром, вечером и ночью |
 | `world.gd` | дом, баня, двор, лес, источники света |
@@ -24,7 +25,8 @@
     godot --headless --path . -s tools/dump_solids.gd
     python3 tools/bake_light.py            # нужны numpy, scipy, numba
 
-Фактуры и звуки создаются скриптами `tools/gen_textures.py` и `tools/gen_sounds.py`.
+Фактуры создаёт `tools/gen_textures.py`. Звуки собраны из настоящих записей (CC0, список — `sounds/CREDITS.md`) скриптом `tools/gen_sounds.py`,
+тело героя — `tools/gen_body.py`.
 Портреты и существо: `tools/gen_photos.py` (нужен `bpy`), `tools/gen_creature.py`. Люди на фото вымышленные, собраны из открытых
 моделей MakeHuman (CC0, makehumancommunity.org; кожа, волосы и одежда — npm-пакет `ara3d-data`, тоже CC0).
 

@@ -98,12 +98,41 @@ func guide(to: Vector2, look: Vector3, dur: float) -> void:
 	await tw.finished
 
 
+# Рука тянется к предмету (0 — левая, 1 — правая); at — функция, чтобы рука шла за дверью
+func hand(side: int, at: Callable, kind := "bar", db := -22.0) -> void:
+	p.body.reach(side, at, kind)
+	sound("cloth%d" % (1 + randi() % 3), db)
+	await wait(0.34)
+
+
+# Ручка двери (z > 0 — снаружи, z < 0 — изнутри)
+func knob(z: float) -> Vector3:
+	return w.door.global_transform * Vector3(0.79, 0.99, z)
+
+
 func lie_down() -> void:
+	sound("cloth1", -14.0)
 	p.lying = true
 	var tw := create_tween().set_parallel()
 	tw.tween_property(p, "yaw", p.yaw + wrapf(-PI * 0.5 - p.yaw, -PI, PI), 1.3).set_trans(Tween.TRANS_SINE)
-	tw.tween_property(p, "pitch", 0.32, 1.3).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(p, "pitch", 0.10, 1.3).set_trans(Tween.TRANS_SINE)
 	a._one("creak2", BED, -10.0, 3.0)
+	await tw.finished
+
+
+# Натянуть одеяло до груди: руки держат его за край
+func blanket() -> void:
+	var b := w.cover
+	b.visible = true
+	b.scale.x = 0.12
+	var edge := func(s: float) -> Callable: return func(): return b.global_transform * Vector3(-1.19, 0.41, s * 0.14)
+	p.body.reach(0, edge.call(-1.0), "cover")
+	p.body.reach(1, edge.call(1.0), "cover")
+	sound("cloth3", -8.0)
+	await wait(0.3)
+	sound("cloth1", -8.0)
+	var tw := create_tween()
+	tw.tween_property(b, "scale:x", 1.0, 1.5).set_trans(Tween.TRANS_SINE)
 	await tw.finished
 
 
@@ -117,7 +146,7 @@ func run() -> void:
 		await day()
 	else:
 		w.door_set(World.DOOR_OPEN)
-		p.global_position = Vector3(0.9, World.F0 + 0.02, -2.4)
+		p.place(Vector3(0.9, World.F0 + 0.02, -2.4), 0.0)
 		h.fade(1.0, 0.1)
 		await lie_down()
 	await night()
@@ -135,10 +164,12 @@ func day() -> void:
 	h.goal("Подойди к дому и открой дверь")
 	await act("Открыть дверь", DOOR, 1.9)
 	step = "вход"
-	a._one("door_open", DOOR, -4.0, 4.0)
 	h.goal("")
-	if p.global_position.z < 5.4:
-		await guide(Vector2(-3.4, 5.0), DOOR, 0.5)
+	await guide(Vector2(-3.22, 4.62), Vector3(-3.1, 1.75, 4.0), 0.6)
+	await hand(1, func(): return knob(0.09))
+	a._one("door_open", DOOR, -4.0, 4.0)
+	create_tween().tween_property(p, "global_position:z", 4.25, 1.3).set_delay(0.3)
+	get_tree().create_timer(1.15).timeout.connect(func(): p.body.release(1))
 	await door_to(World.DOOR_OPEN, 1.7)
 	p.frozen = false
 	await until(func(): return p.global_position.z < 3.7 and main.inside > 0.3)
@@ -205,6 +236,7 @@ func night() -> void:
 	h.say("Там кто-то есть. Надо посмотреть.")
 	await act_any("Встать")
 	step = "на кухню"
+	sound("cloth2", -12.0)
 	a._one("creak1", BED, -12.0, 3.0)
 	p.global_position = Vector3(0.35, World.F0 + 0.02, -2.45)
 	p.reset_physics_interpolation()
@@ -234,8 +266,11 @@ func night() -> void:
 	await wait(1.6)
 	h.goal("Возьми фонарь со стола")
 	await act("Взять фонарь", TORCH, 1.7)
+	await hand(1, func(): return w.torch_prop.global_position, "down")
 	w.torch_prop.visible = false
-	sound("click", -14.0)
+	p.body.take(w.torch_prop.global_transform)
+	p.body.release(1)
+	sound("click", -18.0)
 	h.goal("")
 
 	# ---------- ГЛАЗА ----------
@@ -262,6 +297,7 @@ func night() -> void:
 	a.heart_db = -7.0
 	p.speed_k = 0.55
 	h.say("Там, на улице… Это что — глаза?", 3.5)
+	create_tween().tween_property(p.body, "fear", 0.6, 2.0)
 	await wait(1.8)
 	p.has_torch = true
 	h.torch_state(false, true)
@@ -272,6 +308,8 @@ func night() -> void:
 	step = "существо"
 	beast.veil(1.0, 0.25)
 	sound("sting", 1.0)
+	p.body.fear = 1.0
+	create_tween().tween_property(p.body, "guard", 1.0, 0.45).set_delay(0.25)      # заслоняется рукой
 	zoom(38.0, 0.35)
 	a.heart_db = -3.0
 	h.goal("")
@@ -281,29 +319,39 @@ func night() -> void:
 	sound("breath", -10.0)
 	h.goal("Закрой входную дверь!")
 	zoom(68.0, 1.6)
+	create_tween().tween_property(p.body, "guard", 0.0, 0.9).set_delay(1.4)
 	p.speed_k = 0.9
 	await act("Закрыть дверь", DOOR, 1.8)
 	step = "дверь"
 	h.goal("")
-	await guide(Vector2(-3.15, 2.62), Vector3(-3.5, 1.95, 4.0), 0.6)
+	await guide(Vector2(-3.22, 2.95), Vector3(-3.70, 1.80, 3.9), 0.6)
+	await hand(0, func(): return w.door.global_transform * Vector3(0.66, 1.36, 0.03), "flat")
+	create_tween().tween_property(p, "yaw", p.yaw + wrapf(PI - 0.12 - p.yaw, -PI, PI), 0.7).set_trans(Tween.TRANS_SINE)
 	a._one("door_close", DOOR, 4.0, 6.0)
 	await door_to(0.0, 0.76, Tween.EASE_IN)
 	beast.visible = false
+	await wait(0.35)
+	p.body.release(0)
 	p.frozen = false
 	h.say("Замок! Быстрее!", 2.2)
 	h.goal("Запри дверь на замок")
 	await act("Запереть на замок", DOOR, 2.2)
 	step = "заперто"
-	a._one("lock", DOOR, 2.0, 5.0)
 	h.goal("")
+	await guide(Vector2(-3.18, 3.36), Vector3(-3.18, 1.62, 4.0), 0.5)
+	await hand(0, func(): return w.bolt.global_transform * Vector3(-0.05, 0.045, -0.045))
+	a._one("lock", DOOR, 2.0, 5.0)
 	await wait(0.33)
 	var tw := create_tween()
 	tw.tween_property(w.bolt, "position:x", 0.80, 0.12)
+	await wait(0.8)
+	p.body.release(0)
+	p.frozen = false
 	await wait(2.6)
 	# тяжёлые шаги по крыльцу — и тишина
 	a.heart_db = -8.0
 	for i in 3:
-		a._one("knock", Vector3(-3.4, 0.6, 5.6 - i * 0.5), -3.0 + i * 2.0, 4.0)
+		a._one("thud%d" % (i + 1), Vector3(-3.4, 0.6, 5.6 - i * 0.5), -3.0 + i * 2.0, 4.0)
 		await wait(1.15)
 	h.say("Оно за дверью…", 2.6)
 	await wait(3.2)
@@ -318,8 +366,12 @@ func night() -> void:
 		p.toggle()
 	p.has_torch = false
 	h.torch_state(false, false)
+	p.body.hold = false
+	w.torch_prop.global_transform = Transform3D(Basis(Vector3.UP, 2.2), Vector3(1.18, World.F0 + 0.615, -3.66))     # фонарь — на тумбочку
+	w.torch_prop.visible = true
 	await lie_down()
-	await wait(1.5)
+	await blanket()
+	await wait(0.9)
 	h.say("До самого утра я слушал, как скрипит крыльцо.", 4.5)
 	a._one("creak3", DOOR, 0.0, 6.0)
 	await wait(5.0)

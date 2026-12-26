@@ -32,6 +32,7 @@ var bolt: MeshInstance3D
 var barrier: CollisionShape3D
 var torch_prop: MeshInstance3D
 var pan: MeshInstance3D
+var cover: MeshInstance3D   # одеяло, которым герой накрывается
 var pendulum: MeshInstance3D
 var paths: Array = [[Vector2(-1, 16.5), Vector2(-1.6, 12)], [Vector2(-1.6, 12), Vector2(-3.4, 7)], [Vector2(-2.6, 9), Vector2(7, 3.5)], [Vector2(7, 3.5), Vector2(11, -0.8)],
 	[Vector2(0.5, 9.0), Vector2(4.3, 9.6)], [Vector2(-3.6, 7), Vector2(-7.5, 5)], [Vector2(-7.5, 5), Vector2(-9.6, -7.6)], [Vector2(-50, 20.5), Vector2(60, 21.5)], [Vector2(-1, 16.5), Vector2(-1, 21)]]
@@ -471,8 +472,11 @@ func door_set(a: float) -> void:
 # Предметы сюжета: фонарь на кухонном столе и упавшая кастрюля
 func _story_props() -> void:
 	var b := MeshBuilder.new()
-	b.cyl("enamel", Vector3(-0.09, 0, 0), Vector3(0.06, 0, 0), 0.021, 0.021, 12, {"col": Color(1.5, 0.30, 0.22)})
-	b.cyl("enamel", Vector3(0.06, 0, 0), Vector3(0.10, 0, 0), 0.024, 0.036, 14, {"col": Color(1.5, 1.45, 1.3)})
+	# старый жестяной фонарик: ось вдоль +x
+	var ax := Basis(Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1))
+	b.lathe("enamel", Vector3.ZERO, [Vector2(0.001, -0.072), Vector2(0.014, -0.071), Vector2(0.0195, -0.066), Vector2(0.0205, -0.058), Vector2(0.0190, -0.056), Vector2(0.0190, -0.050), Vector2(0.0200, -0.048), Vector2(0.0200, 0.070)], 16, Color(0.95, 0.20, 0.15), ax)
+	b.lathe("enamel", Vector3.ZERO, [Vector2(0.0200, 0.070), Vector2(0.0225, 0.073), Vector2(0.0225, 0.081), Vector2(0.0210, 0.084), Vector2(0.0240, 0.096), Vector2(0.0325, 0.116), Vector2(0.0350, 0.120), Vector2(0.0350, 0.134), Vector2(0.0315, 0.135), Vector2(0.0300, 0.128), Vector2(0.001, 0.126)], 18, Color(0.62, 0.60, 0.54), ax)
+	b.box("enamel", Vector3(0.045, 0.020, 0), Vector3(0.026, 0.006, 0.010), {"col": Color(0.35, 0.34, 0.32), "solid": false})
 	torch_prop = MeshInstance3D.new()
 	torch_prop.mesh = b.build(func(m): return mat(m, "house"))
 	torch_prop.position = Vector3(-4.27, F0 + 0.795, -1.0)
@@ -487,6 +491,22 @@ func _story_props() -> void:
 	pan.rotation = Vector3(0, 0.5, PI * 0.5)
 	pan.visible = false
 	add_child(pan)
+	# одеяло поверх героя: начало координат — в ногах кровати, растёт к подушке
+	b = MeshBuilder.new()
+	b.grid("cloth", 44, 34, func(u: float, v: float):
+		var x := -1.30 * u
+		var s: float = v * 2.0 - 1.0
+		var sd := clampf((absf(s) - 0.70) / 0.30, 0, 1)
+		var feet := 0.17 * exp(-pow((u - 0.085) / 0.075, 2.0)) * (exp(-pow((s - 0.26) / 0.20, 2.0)) + exp(-pow((s + 0.26) / 0.20, 2.0)))
+		var legs := (0.13 + 0.11 * lerpf(exp(-pow((absf(s) - 0.23) / 0.13, 2.0)), 1.0, smoothstep(0.5, 0.7, u))) * exp(-pow(s / 0.62, 6.0)) * smoothstep(-0.02, 0.05, u)
+		var trunk := smoothstep(0.60, 0.98, u) * 0.17 * exp(-pow(s / 0.62, 6.0))
+		var fold := 0.010 * sin(x * 19.0 + s * 7.0) + 0.009 * sin(s * 21.0 - x * 9.0) + 0.012 * sin(x * 6.0 + s * 3.0)
+		return Vector3(x, feet + legs + trunk + fold - 0.17 * smoothstep(0.90, 1.0, u) - sd * (0.27 + 0.02 * sin(x * 15.0)), signf(s) * minf(absf(s) / 0.70, 1.0) * 0.475 + sd * 0.02 * sin(x * 15.0)), Vector2(3.4, 3.4), Color(0.32, 0.13, 0.12), true)
+	cover = MeshInstance3D.new()
+	cover.mesh = b.build(func(m): return mat(m, "house"))
+	cover.position = Vector3(0.90, F0 + 0.665, -3.42)
+	cover.visible = false
+	add_child(cover)
 
 func door_frame(b: MeshBuilder, ax: int, fix: float, ce: float, w: float, h: float, y0: float, th: float, c: Color) -> void:
 	var al := Vector3.RIGHT if ax == 0 else Vector3.BACK
