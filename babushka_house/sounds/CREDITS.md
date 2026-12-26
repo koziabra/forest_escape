@@ -36,6 +36,7 @@
 - 111224_04 wind.WAV (http://www.freesound.org/people/toiletrolltube/sounds/179496/) by toiletrolltube
 - Creaking pier (http://www.freesound.org/people/morosopher/sounds/191497/) by morosopher
 - Footsteps Wooden Stairs Squeaking 1.wav (http://www.freesound.org/people/RutgerMuller/sounds/51149/) by RutgerMuller
+- female deep breathing.aif (http://www.freesound.org/people/Walter_Odington/sounds/18631/) by Walter_Odington
 
 ## Kenney (kenney.nl), OpenGameArt и Freesound, через npm-пакет game-sound-effects
 - freesound/owl-1
@@ -68,3 +69,9 @@
 - rpg-audio/metalPot2
 - rpg-audio/metalPot3
 - ui-audio/switch2
+- freesound/gasp-1
+- freesound/gate-2
+- freesound/lighter-2
+
+## Голос
+voice1–voice5 — синтез речи RHVoice (github.com/RHVoice/RHVoice, голос «elena», LGPL), обработан скриптом tools/gen_voice.py

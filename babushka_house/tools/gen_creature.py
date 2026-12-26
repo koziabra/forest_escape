@@ -1,5 +1,6 @@
 """Существо: человеческое тело (human.py, MakeHuman CC0) -> истощение, вытягивание, поза -> baked/creature.bin
-Формат: int32 вершин, int32 индексов, затем pos f32x3, normal f32x3, uv f32x2, вес f32x4 (голова, дыхание, качание, глазница), индексы i32"""
+Формат: int32 вершин, int32 индексов, затем pos f32x3, normal f32x3, uv f32x2, вес f32x4 (голова, дыхание, качание, глазница), кости i32x4, веса костей f32x4, индексы i32,
+int32 костей, затем на кость: int32 родитель, f32x3 сустав"""
 import numpy as np, human as H, os
 from collections import defaultdict
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../baked/creature.bin")
@@ -49,16 +50,28 @@ V = V - [0, y0, 0]; V *= K
 N = np.zeros_like(V)
 for q in f: a, b, c, d = V[q]; N[q] += np.cross(c - a, d - b)
 N /= np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
+# скелет: таз, живот, грудь, шея x2, голова, на сторону — плечо, предплечье, кисть, пальцы, бедро, голень, стопа
+J2 = H.skeleton(V)[0]; hd = lambda k: J2[k]["head"]
+BN = [("таз", -1, hd("spine05"), ["root", "pelvis.L", "pelvis.R", "spine05"]), ("живот", 0, hd("spine04"), ["spine04", "spine03"]), ("грудь", 1, hd("spine02"), ["spine02", "spine01", "breast.L", "breast.R", "clavicle.L", "clavicle.R", "shoulder01.L", "shoulder01.R"]),
+      ("шея1", 2, hd("neck01"), ["neck01"]), ("шея2", 3, hd("neck02"), ["neck02"]), ("голова", 4, hd("neck03"), heads + ["neck03"])]
+for s in "LR":
+    k = len(BN); BN += [("плечо" + s, 2, hd(f"upperarm01.{s}"), [f"upperarm01.{s}", f"upperarm02.{s}"]), ("предпл" + s, k, hd(f"lowerarm01.{s}"), [f"lowerarm01.{s}", f"lowerarm02.{s}"]), ("кисть" + s, k + 1, hd(f"wrist.{s}"), [f"wrist.{s}"] + [f"metacarpal{i}.{s}" for i in range(1, 5)] + [f"finger1-1.{s}"]),
+        ("пальцы" + s, k + 2, np.mean([hd(f"finger{i}-1.{s}") for i in range(2, 6)], 0), [f"finger{i}-{j}.{s}" for i in range(1, 6) for j in range(1, 4) if (i, j) != (1, 1)]), ("бедро" + s, 0, hd(f"upperleg01.{s}"), [f"upperleg01.{s}", f"upperleg02.{s}"]), ("голень" + s, k + 4, hd(f"lowerleg01.{s}"), [f"lowerleg01.{s}", f"lowerleg02.{s}"]),
+        ("стопа" + s, k + 5, hd(f"foot.{s}"), [x for x in W if x.endswith("." + s) and x.startswith(("foot", "toe"))])]
+BW = np.stack([weight([x for x in b[3] if x in W]) for b in BN], 1); lost = [x for x in W if not any(x in b[3] for b in BN)]; print("кости без группы:", lost); BW[BW.sum(1) < 1e-4, 5] = 1
+BI = np.argsort(-BW, 1)[:, :4]; BV = np.take_along_axis(BW, BI, 1); BV /= BV.sum(1, keepdims=True)
 br = weight(["spine01", "spine02", "breast.L", "breast.R"]); sw = np.clip((V[:, 1] - .9) / 1.6, 0, 1)
-key = {}; pos, nor, uv, col, idx = [], [], [], [], []
+key = {}; pos, nor, uv, col, idx, bi, bv = [], [], [], [], [], [], []
 for q, t in zip(f, ft):
     k = []
     for a, b in zip(q, t):
-        if (a, b) not in key: key[a, b] = len(pos); pos.append(V[a]); nor.append(N[a]); uv.append([vt[b][0], 1 - vt[b][1]]); col.append([hw[a], br[a], sw[a], pit[a]])
+        if (a, b) not in key: key[a, b] = len(pos); pos.append(V[a]); nor.append(N[a]); uv.append([vt[b][0], 1 - vt[b][1]]); col.append([hw[a], br[a], sw[a], pit[a]]); bi.append(BI[a]); bv.append(BV[a])
         k.append(key[a, b])
     idx += [k[0], k[2], k[1], k[0], k[3], k[2]]
 with open(OUT, "wb") as o:
     np.array([len(pos), len(idx)], "<i4").tofile(o)
     for a in (pos, nor, uv, col): np.array(a, "<f4").tofile(o)
-    np.array(idx, "<i4").tofile(o)
+    np.array(bi, "<i4").tofile(o); np.array(bv, "<f4").tofile(o); np.array(idx, "<i4").tofile(o); np.array([len(BN)], "<i4").tofile(o)
+    for b in BN: np.array([b[1]], "<i4").tofile(o); np.array(b[2], "<f4").tofile(o)
+for i, b in enumerate(BN): print(i, b[0], b[1], np.round(b[2], 3).tolist())
 print(len(pos), "вершин", len(idx) // 3, "треугольников")

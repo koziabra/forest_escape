@@ -17,6 +17,8 @@ func _initialize() -> void:
 			var q: Transform3D = s[0]
 			out.boxes.append([q.basis.x.x, q.basis.x.y, q.basis.x.z, q.basis.y.x, q.basis.y.y, q.basis.y.z, q.basis.z.x, q.basis.z.y, q.basis.z.z, q.origin.x, q.origin.y, q.origin.z, s[1].x, s[1].y, s[1].z])
 	print("total ", tris)
+	var np: Vector3 = w.village.nlamp.position
+	out.lights["nlamp"] = [np.x, np.y, np.z]
 	for l in ["lamp", "porch", "ember", "icon_l"]:
 		var p: Vector3 = w.get(l).position
 		out.lights[l] = [p.x, p.y, p.z]
@@ -37,7 +39,7 @@ func _initialize() -> void:
 		if c is MeshInstance3D and c.scale.x > 0.5 and c.mesh is ArrayMesh and c.position.length() > 3.0 and absf(c.position.y) < 1.5:
 			out.trees.append([c.position.x, c.position.z])
 	var gh := PackedFloat32Array()
-	for j in 280:
+	for j in 440:
 		for i in 304:
 			gh.append(w.ground(-16.0 + (i + 0.5) * 0.125, -16.0 + (j + 0.5) * 0.125))
 	out["ground"] = Array(gh)

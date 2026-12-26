@@ -85,6 +85,10 @@ amb_c={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+amb_d={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
 hq={
 "type": "float",
 "value": 1.0

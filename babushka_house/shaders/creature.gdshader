@@ -3,23 +3,19 @@ render_mode ambient_light_disabled, diffuse_burley, specular_schlick_ggx;
 // Чёрная сухая кожа: бугры и жилы из шума, влажный отблеск. COLOR: r — голова, g — дыхание, b — качание, a — глазницы
 #include "res://shaders/vol.gdshaderinc"
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
-uniform mat3 head_rot = mat3(1.0);
-uniform vec3 neck = vec3(0.0, 2.2, 0.15);
 uniform float seen = 1.0;
 uniform float breath = 0.0;
-uniform vec2 sway = vec2(0.0);
 varying vec3 lp;
 varying vec3 ln;
 varying vec4 w;
 varying vec3 wp;
+varying vec3 wn;
 void vertex() {
-	lp = VERTEX;
-	ln = NORMAL;
+	lp = CUSTOM0.xyz;       // форма в покое: фактура не ползёт, когда тело движется
+	ln = CUSTOM1.xyz;
 	w = COLOR;
-	VERTEX = mix(VERTEX, head_rot * (VERTEX - neck) + neck, COLOR.r);
-	NORMAL = normalize(mix(NORMAL, head_rot * NORMAL, COLOR.r));
 	VERTEX += NORMAL * COLOR.g * breath * 0.012;
-	VERTEX.xz += sway * COLOR.b;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 float hgt(vec3 p, vec3 b) {
@@ -35,14 +31,17 @@ void fragment() {
 	float e = 0.004;
 	float h = hgt(lp, b);
 	vec3 g = (vec3(hgt(lp + vec3(e, 0.0, 0.0), b), hgt(lp + vec3(0.0, e, 0.0), b), hgt(lp + vec3(0.0, 0.0, e), b)) - h) / e;
-	g = mix(g, head_rot * g, w.r);
-	g -= dot(g, ln) * ln;
-	vec3 vg = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * g);
+	// рельеф из формы покоя — на согнутую поверхность
+	vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
+	vec3 r1 = cross(dy, NORMAL), r2 = cross(NORMAL, dx);
+	float det = dot(dx, r1);
+	vec3 vg = (dot(g, dFdx(lp)) * r1 + dot(g, dFdy(lp)) * r2) / (abs(det) + 1e-9) * sign(det);
+	vg *= min(1.0, 40.0 / (length(vg) + 1e-4));
 	NORMAL = normalize(NORMAL - vg * 0.030);
 	float pit = smoothstep(0.15, 0.9, w.a);
 	vec3 a = mix(vec3(0.010, 0.0095, 0.0095), vec3(0.034, 0.029, 0.026), smoothstep(0.3, 0.9, h)) * (1.0 - 0.9 * pit) * mix(0.10, 1.35, seen);
 	ALBEDO = a;
 	ROUGHNESS = 0.52 + 0.3 * pit;
 	SPECULAR = 0.13 * seen * (1.0 - pit);
-	EMISSION = a * baked_light(wp, normalize(ln));
+	EMISSION = a * baked_light(wp, normalize(wn));
 }

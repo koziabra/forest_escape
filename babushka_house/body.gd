@@ -174,7 +174,10 @@ func _limb(a: int, b: int, c: int, to: Vector3, pole: Vector3, pole0: Vector3) -
 
 func _rest(s: int) -> Vector3:      # где стопа стоит в покое
 	var side := J[3 + s * SIDE + 22].x
-	var c := p.head.global_position
+	if p.bed_k > 0.0:      # сидя — ступни на полу у кровати
+		var q0 := Vector3(Player.STAND.x + side * 1.15, 0, lerpf(Player.STAND.y - 0.1, -2.70, minf(p.bed_k, 1.0)))
+		return Vector3(q0.x, World.F0, q0.z)
+	var c := p.head.global_position - p.bend_off
 	var q := c + Basis(Vector3.UP, byaw + PI) * Vector3(side, 0, -0.10)
 	return Vector3(q.x, _floor(q), q.z)
 
@@ -260,8 +263,12 @@ func update(dt: float, lk: float) -> void:
 	if turning or sp > 0.25:
 		byaw = lerp_angle(byaw, p.yaw_s, 1.0 - exp(-dt * (8.0 if sp > 0.25 else 5.0)))
 	byaw = p.yaw_s - clampf(angle_difference(byaw, p.yaw_s), -0.95, 0.95)
+	if p.bed_k > 0.0:
+		byaw = PI
+	var sk1 := smoothstep(0.0, 1.0, clampf(p.bed_k, 0.0, 1.0)) * (1.0 - lk)
+	var bn := p.bend_all * (1.0 - lk)
 	var down := maxf(-sin(p.pitch_s), 0.0)
-	var eye := p.head.global_position + p.head.global_basis * p.cam.position
+	var eye := p.head.global_position - p.bend_off + p.head.global_basis * p.cam.position
 	var bs := Basis(Vector3.UP, byaw + PI)
 	var stand := Transform3D(bs, eye - bs * Vector3(0, Player.EYE, 0.07 + 0.15 * down))
 	var X := stand
@@ -277,9 +284,9 @@ func update(dt: float, lk: float) -> void:
 	# корпус
 	var br := sin(t * 1.5) * 0.012
 	gp[0] = J[0] + Vector3(cos(p.bob) * 0.012 * amp, 0, 0)
-	gr[0] = Basis(Vector3.UP, sin(p.bob) * 0.10 * amp)
-	_bone(1, Basis(Vector3.UP, -sin(p.bob) * 0.03 * amp) * Basis(Vector3.RIGHT, 0.03 * amp - br))
-	_bone(2, Basis(Vector3.UP, -sin(p.bob) * 0.12 * amp) * Basis(Vector3.RIGHT, 0.05 * amp + br))
+	gr[0] = Basis(Vector3.UP, sin(p.bob) * 0.10 * amp) * Basis(Vector3.RIGHT, bn * 0.55 - 0.10 * sk1)
+	_bone(1, Basis(Vector3.UP, -sin(p.bob) * 0.03 * amp) * Basis(Vector3.RIGHT, 0.03 * amp - br + bn * 0.9))
+	_bone(2, Basis(Vector3.UP, -sin(p.bob) * 0.12 * amp) * Basis(Vector3.RIGHT, 0.05 * amp + br + bn * 1.1 + 0.08 * sk1))
 	# ноги
 	for s in 2:
 		var b := 3 + s * SIDE + 20
@@ -296,7 +303,7 @@ func update(dt: float, lk: float) -> void:
 		var knee := Vector3(sd * 0.10, 0, 1)
 		if lk > 0.0:
 			var la := inv * Vector3(0.79, World.F0 + 0.80, Player.PILLOW.z - sd * 0.105)
-			ank = ank.lerp(la, lk)
+			ank = ank.lerp(la, lk) + inv.basis * Vector3(0, 0.30 * sin(PI * lk), 0)      # ноги поднимаются над кроватью
 			knee = knee.lerp(Vector3(sd * 0.25, 0.4, 1), lk)
 			fb = Basis(fb.get_rotation_quaternion().slerp(Quaternion(Vector3.RIGHT, -0.42) * Quaternion(Vector3.UP, sd * 0.35), lk))
 		_limb(b, b + 1, b + 2, ank, knee, Vector3(0, 0, 1))
@@ -328,6 +335,18 @@ func update(dt: float, lk: float) -> void:
 		var ca: Array = CURL.rest
 		var cb: Array = CURL.rest
 		var ck := 0.0
+		if p.run_k > 0.0:      # бег: локти согнуты
+			to = to.lerp(Vector3(sd * 0.23, 1.10 + sw * 0.05, 0.14 + sw * 0.20), p.run_k)
+			f = f.lerp(Vector3(-sd * 0.2, 0.25 + sw * 0.3, 1), p.run_k)
+			n = n.lerp(Vector3(-sd, 0, 0), p.run_k)
+			cb = CURL.grip
+			ck = p.run_k * 0.8
+		if sk1 > 0.0:      # сидя — ладони упираются в край кровати
+			to = to.lerp(Vector3(sd * 0.29, 0.955 - 0.05 * p.bend_all, 0.10), sk1)
+			f = f.lerp(Vector3(sd * 0.25, -0.35, 1), sk1)
+			n = n.lerp(Vector3(0, -1, -0.3), sk1)
+			cb = CURL.flat
+			ck = sk1 * 0.6
 		if lk > 0.0:      # лёжа — ладони на животе
 			to = to.lerp(Vector3(sd * 0.165, 0.985 + 0.045 * s, 0.125), lk)
 			f = f.lerp(Vector3(-sd * 0.78, 0.60, 0.16), lk)
@@ -412,7 +431,7 @@ func update(dt: float, lk: float) -> void:
 
 func _light() -> void:
 	var q := Vector2(global_position.x, global_position.z)
-	var z := "banya" if World.BANYA.grow(1.0).has_point(q) else "house"
+	var z := "banya" if World.BANYA.grow(1.0).has_point(q) else ("nura" if World.NURA.grow(1.0).has_point(q) else "house")
 	for m in mats:
 		if z != zone:
 			w._apply_vol(m, z)

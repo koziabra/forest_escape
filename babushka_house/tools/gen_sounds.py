@@ -78,6 +78,18 @@ save("door_close", room(mix(1.9, [(.02, .45, nrm(cut(cl, .5, 1.25, .05, .12))), 
 save("lock", room(mix(1.4, [(0, .45, uc), (.22, .5, u3), (.33, 1, la), (.35, .7, nrm(lp(kn[0], 1800))), (.42, .4, mc)]), .3, .5), .85)
 save("click", cut(nrm(rd("ui-audio/switch2")), 0, .12, .001, .04), .5)
 for i in range(3): save(f"cloth{i + 1}", lp(rd(f"{C}cloth{i + 1}"), 5000), .5)
+# ---- вторая ночь: удары в дверь, когти, лампа, бумага, крик, быстрые шлепки ладоней по земле, калитка
+bang = nrm(lp(rd(C + "doorClose_4"), 3000)); gs = nrm(lp(rd(Q + "ground_slam-2"), 420))
+save("bang", room(mix(1.5, [(0, 1, pit(bang, .8)), (0, .9, gs), (.0, .7, pit(nrm(kn[1]), .5)), (.05, .45, la), (.10, .3, nrm(cut(do, .2, .8)))]), .5, .9, 2200), .97)
+sw1 = hp(gate(rd(Q + "sawing-1")), 500); save("scratch", room(lp(pit(cut(sw1, 0, min(1.6, len(sw1) / SR), .02, .3), .55), 5200), .4, .7), .7)
+save("lamp_out", room(mix(1.6, [(0, .8, nrm(hp(rd("freesound/lighter-2"), 300))), (.12, .6, nrm(hp(cut(rd(Q + "hiss-1"), 0, .7, .01, .5), 1500)))]), .2, .4), .6)
+save("paper", mix(1.2, [(0, 1, rd(Q + "paper-1"))]), .5); save("page", mix(1.0, [(0, 1, rd(Q + "page_turn-2"))]), .5)
+sc = nrm(hp(rd(Q + "scream-1"), 200)); ro2 = nrm(lp(rd(Q + "roar-2"), 2500))
+save("scream", room(np.tanh(1.6 * mix(3.0, [(0, 1, pit(sc, .62)), (0, .8, pit(sc, .81)), (.0, .9, pit(ro2, .7)), (0, .9, nrm(rd(Q + "sting-2")))])), .4, 1.6, 4000), .98)
+z1, z2 = nrm(rd(Q + "zombie-1")), nrm(rd(Q + "zombie-3")); save("growl1", room(lp(pit(z1, .72), 3200), .4, .9), .8); save("growl2", room(lp(pit(z2, .66), 3000), .4, .9), .8)
+for i in range(4): save(f"crawl{i + 1}", shelf(mix(.5, [(0, 1, pit(g[i], .8)), (0, .8, nrm(lp(pit(nrm(w[i]), .8), 900))), (.01, .25, nrm(hp(cut(rd(Q + "slap-1"), 0, .2, .002, .1), 400)))]), 260, 1.2), .8)
+gt = hp(gate(rd("freesound/gate-2")), 120); save("gate", room(cut(gt, 0, min(2.4, len(gt) / SR), .02, .4), .15, .5), .7)
+ga = rd("freesound/gasp-1"); save("gasp", lp(hp(ga, 200), 6000), .6); save("breath_run", lp(hp(rd("1-18631-A-23"), 250), 6000), .5)
 # ---- дальние голоса
 o = hp(gate(rd("freesound/owl-1")), 150); save("owl", room(o, .9, 2.4, 1500), .6); d = lp(hp(gate(rd("2-122104-A-0")), 200), 1800); save("dog", room(d, .9, 2.6, 1200), .6); save("howl", room(lp(rd("freesound/wolf_howl-1"), 1300), 1.2, 3.2, 1000), .55)
 # ---- тело и страх
@@ -93,4 +105,4 @@ if not ONLY:
     with open(OUT + "/CREDITS.md", "w") as f:
         f.write("# Откуда звуки\n\nВсе записи — CC0 (общественное достояние): можно свободно использовать, указывать авторов не обязательно. Спасибо им!\n\n## Freesound, через набор ESC-50 (github.com/karolpiczak/ESC-50)\n")
         for n in sorted(u for u in USED if "/" not in u): f.write(f"- {L[n.rsplit('-', 1)[0]]}\n")
-        f.write("\n## Kenney (kenney.nl), OpenGameArt и Freesound, через npm-пакет game-sound-effects\n" + "".join(f"- {n}\n" for n in sorted(u for u in USED if "/" in u)))
+        f.write("\n## Kenney (kenney.nl), OpenGameArt и Freesound, через npm-пакет game-sound-effects\n" + "".join(f"- {n}\n" for n in sorted(u for u in USED if "/" in u)) + "\n## Голос\nvoice1–voice5 — синтез речи RHVoice (github.com/RHVoice/RHVoice, голос «elena», LGPL), обработан скриптом tools/gen_voice.py\n")

@@ -8,6 +8,8 @@ const BF := 0.30            # пол в бане
 const HOUSE := Rect2(-5, -4, 10, 8)
 const BANYA := Rect2(10, -5, 5, 3.6)
 const YARD := Rect2(-14, -14, 34, 31)
+const NURA := Rect2(0, 29, 7, 6)      # дом соседки через дорогу
+const NF := 0.45                      # пол у соседки
 const WOODC := Color(1.25, 1.15, 1.0)
 const GREY := Color(1.15, 1.12, 1.08)
 const BLUEP := Color(0.42, 0.62, 0.70)
@@ -38,8 +40,12 @@ var torch_prop: MeshInstance3D
 var pan: MeshInstance3D
 var cover: MeshInstance3D   # одеяло, которым герой накрывается
 var pendulum: MeshInstance3D
+var village: Village
+var trim := BLUEP                # краска наличников
+var log_c := Color.WHITE         # оттенок брёвен
 var paths: Array = [[Vector2(-1, 16.5), Vector2(-1.6, 12)], [Vector2(-1.6, 12), Vector2(-3.4, 7)], [Vector2(-2.6, 9), Vector2(7, 3.5)], [Vector2(7, 3.5), Vector2(11, -0.8)],
-	[Vector2(0.5, 9.0), Vector2(4.3, 9.6)], [Vector2(-3.6, 7), Vector2(-7.5, 5)], [Vector2(-7.5, 5), Vector2(-9.6, -7.6)], [Vector2(-50, 20.5), Vector2(60, 21.5)], [Vector2(-1, 16.5), Vector2(-1, 21)]]
+	[Vector2(0.5, 9.0), Vector2(4.3, 9.6)], [Vector2(-3.6, 7), Vector2(-7.5, 5)], [Vector2(-7.5, 5), Vector2(-9.6, -7.6)], [Vector2(-50, 20.5), Vector2(60, 21.5)], [Vector2(-1, 16.5), Vector2(-1, 21)],
+	[Vector2(-1, 21), Vector2(1.5, 25)], [Vector2(1.5, 25), Vector2(1.5, 28.6)]]
 const MOON := Vector3(0.42, 0.56, -1.0)
 const SUN := Vector3(0.62, 0.42, 1.0)
 
@@ -120,6 +126,7 @@ func mat(n: String, v: String) -> Material:
 	return m
 
 func _apply_vol(m: ShaderMaterial, v: String) -> void:
+	m.set_shader_parameter("vol_d", 1.0 if v == "nura" else 0.0)
 	if vol.has(v):
 		m.set_shader_parameter("vol_on", 1.0)
 		m.set_shader_parameter("vol_tex", vol[v][0])
@@ -183,6 +190,8 @@ func build() -> void:
 	_load_vol("banya")
 	_load_vol("house_ao")
 	_load_vol("banya_ao")
+	_load_vol("nura")
+	_load_vol("nura_ao")
 	_load_gao()
 	body = StaticBody3D.new()
 	add_child(body)
@@ -196,6 +205,8 @@ func build() -> void:
 	_banya()
 	_yard()
 	_story_props()
+	village = Village.new(self)
+	village.build()
 	for z in zones:
 		var mi := MeshInstance3D.new()
 		mi.name = z
@@ -204,6 +215,9 @@ func build() -> void:
 		if z in ["seni", "kitchen", "hall", "bedroom", "banya_int"]:
 			mi.layers = 2
 			mi.visibility_range_end = 26.0
+		if z == "nura_int":
+			mi.layers = 2
+			mi.visibility_range_end = 46.0
 		add_child(mi)
 	_grass()
 	_leaves()
@@ -283,6 +297,8 @@ func _dist_rect(r: Rect2, p: Vector2) -> float:
 func ground(x: float, z: float) -> float:
 	var p := Vector2(x, z)
 	var k := smoothstep(0.8, 5.0, minf(_dist_rect(HOUSE.grow(0.5).merge(Rect2(-4.6, 4, 2.4, 3)), p), _dist_rect(BANYA.grow(0.6), p)))
+	if z > 24.0 or x < -15.0 or x > 21.0:
+		k = minf(k, smoothstep(0.5, 5.0, Village.lot_d(p)))
 	var out := smoothstep(0.0, 14.0, _dist_rect(YARD, p))
 	return ((sin(x * 0.31) * cos(z * 0.27) * 0.13 + sin(x * 0.9 + z * 0.7) * 0.035) + out * (sin(x * 0.11 + 1.0) * cos(z * 0.13) * 1.1 + 0.4)) * k * (1.0 - smoothstep(16.5, 19.0, z) * (1.0 - smoothstep(24.0, 28.0, z)) * 0.9)
 
@@ -307,6 +323,7 @@ func _terrain() -> void:
 			var pd := path_d(Vector2(x, z))
 			var k := 1.0 - smoothstep(0.25, 1.1, pd)
 			k = maxf(k, 1.0 - smoothstep(0.1, 0.9, minf(_dist_rect(HOUSE, Vector2(x, z)), _dist_rect(BANYA, Vector2(x, z)))))
+			k = maxf(k, 1.0 - smoothstep(0.1, 0.9, Village.lot_d(Vector2(x, z))))
 			if Rect2(-13, 4, 4.4, 7).has_point(Vector2(x, z)):
 				k = 1.0
 			st.set_color(Color(k, 1, 0))
@@ -377,7 +394,7 @@ func log_wall(b: MeshBuilder, m: String, ax: int, fix: float, a: float, e: float
 			var j := rng.randf_range(-0.012, 0.012)
 			var p := Vector3(s[0], y, fix + j) if ax == 0 else Vector3(fix + j, y, s[0])
 			var q := Vector3(s[1], y, fix - j) if ax == 0 else Vector3(fix - j, y, s[1])
-			b.cyl(m, p, q, rr, rr * rng.randf_range(0.94, 1.0), 10, {"cap": "endgrain"})
+			b.cyl(m, p, q, rr, rr * rng.randf_range(0.94, 1.0), 7 if b.no_bev else 10, {"cap": "endgrain", "col": log_c})
 		y += r * 1.86
 
 func window(ax: int, fix: float, outw: float, ce: float, w: float, lo: float, h: float, y0: float, b: MeshBuilder, bi: MeshBuilder, fancy := true) -> void:
@@ -405,30 +422,30 @@ func window(ax: int, fix: float, outw: float, ce: float, w: float, lo: float, h:
 	b.quad("glass", o + ou * 0.06, al * w, Vector3.UP * h)
 	# наличники
 	for s in [-1, 1]:
-		bx.call(b, "paint", Vector3(s * (w * 0.5 + 0.07), 0, 0.27), Vector3(0.14, h + 0.1, 0.03), BLUEP * 2.6)
-	bx.call(b, "paint", Vector3(0, -h * 0.5 - 0.06, 0.29), Vector3(w + 0.36, 0.07, 0.09), BLUEP * 2.6)
-	bx.call(b, "paint", Vector3(0, h * 0.5 + 0.09, 0.28), Vector3(w + 0.34, 0.18, 0.035), BLUEP * 2.6)
+		bx.call(b, "paint", Vector3(s * (w * 0.5 + 0.07), 0, 0.27), Vector3(0.14, h + 0.1, 0.03), trim * 2.6)
+	bx.call(b, "paint", Vector3(0, -h * 0.5 - 0.06, 0.29), Vector3(w + 0.36, 0.07, 0.09), trim * 2.6)
+	bx.call(b, "paint", Vector3(0, h * 0.5 + 0.09, 0.28), Vector3(w + 0.34, 0.18, 0.035), trim * 2.6)
 	if fancy:
 		for i in 7:
 			var t := (i - 3) / 3.0
-			bx.call(b, "paint", Vector3(t * (w * 0.5 + 0.08), h * 0.5 + 0.21 + 0.07 * (1.0 - t * t), 0.28), Vector3(0.13, 0.13, 0.025), BLUEP * 2.4)
-		bx.call(b, "paint", Vector3(0, h * 0.5 + 0.36, 0.30), Vector3(w + 0.44, 0.03, 0.10), BLUEP * 2.2)
+			bx.call(b, "paint", Vector3(t * (w * 0.5 + 0.08), h * 0.5 + 0.21 + 0.07 * (1.0 - t * t), 0.28), Vector3(0.13, 0.13, 0.025), trim * 2.4)
+		bx.call(b, "paint", Vector3(0, h * 0.5 + 0.36, 0.30), Vector3(w + 0.44, 0.03, 0.10), trim * 2.2)
 	# подоконник
 	bx.call(bi, "wood", Vector3(0, -h * 0.5 - 0.012, -0.14), Vector3(w + 0.16, 0.035, 0.20), white * 0.9)
 	for s in [-1, 1]:
 		bx.call(bi, "wood", Vector3(s * (w * 0.5 + 0.04), 0, -0.078), Vector3(0.08, h + 0.06, 0.02), white * 0.85)
 	bx.call(bi, "wood", Vector3(0, h * 0.5 + 0.04, -0.078), Vector3(w + 0.16, 0.08, 0.02), white * 0.85)
 
-func curtains(ax: int, fix: float, inw: float, ce: float, w: float, lo: float, h: float, bi: MeshBuilder, c: Color, open := 0.35) -> void:
+func curtains(ax: int, fix: float, inw: float, ce: float, w: float, lo: float, h: float, bi: MeshBuilder, c: Color, open := 0.35, y0 := F0) -> void:
 	var al := Vector3.RIGHT if ax == 0 else Vector3.BACK
 	var iv := (Vector3.BACK if ax == 0 else Vector3.RIGHT) * inw
-	var top := F0 + lo + h + 0.14
+	var top := y0 + lo + h + 0.14
 	var base := al * ce + iv * 0.17
 	if ax == 0: base.z += fix
 	else: base.x += fix
 	bi.cyl("metal", base + al * (-w * 0.5 - 0.22) + Vector3.UP * top, base + al * (w * 0.5 + 0.22) + Vector3.UP * top, 0.009, 0.009, 6, {"col": IRON})
 	# кружевная «половинка»
-	var ly := F0 + lo + h * 0.52
+	var ly := y0 + lo + h * 0.52
 	bi.grid("lace", 26, 3, func(u: float, v: float): return base - iv * 0.06 + al * ((u - 0.5) * (w + 0.06)) + iv * (sin(u * 34.0) * 0.018) + Vector3.UP * (ly - v * h * 0.55), Vector2(1.6, 1), Color(1, 1, 1, 1), false, func(_u: float, v: float): return v)
 	for s in [-1.0, 1.0]:
 		var ww := w * open + 0.12
@@ -660,7 +677,7 @@ func _roof(b: MeshBuilder, cx: float, cz: float, hx: float, hz: float, y0: float
 				return a + Vector3(x, 0.02 + 0.026 * sin(u * nw * TAU) + 0.03 * (v) + 0.02 * sin(x * 0.8 + sag) - 0.05 * sin(t * PI) , 0) + d * t, Vector2(L * 2 / 1.8, d.length() / rows / 1.8), Color(1, 1, 1).darkened(rng.randf() * 0.15), s < 0)
 		# ветровые доски
 		for q in [-1.0, 1.0]:
-			b.beam("paint", a + Vector3(q * L, -0.03, 0), e + Vector3(q * L, -0.03, 0), 0.03, 0.17, {"col": BLUEP * 2.0, "solid": false})
+			b.beam("paint", a + Vector3(q * L, -0.03, 0), e + Vector3(q * L, -0.03, 0), 0.03, 0.17, {"col": trim * 2.0, "solid": false})
 	b.beam("slate", Vector3(cx - L - 0.08, y0 + rise + 0.06, cz), Vector3(cx + L + 0.08, y0 + rise + 0.06, cz), 0.26, 0.05, {"solid": false, "bev": 0.02})
 	# фронтоны
 	for q in [-1.0, 1.0]:
@@ -669,16 +686,16 @@ func _roof(b: MeshBuilder, cx: float, cz: float, hx: float, hz: float, y0: float
 			var z := -hz + (i + 0.5) * hz * 2 / n
 			var hh := rise * (1.0 - absf(z) / hz) + 0.02
 			if gable_win and absf(z) < 0.3:
-				b.box("plank", Vector3(cx + q * hx, y0 + 0.35, cz + z), Vector3(0.03, 0.7, hz * 2 / n - 0.006), {"col": Color(0.95, 0.9, 0.85), "bev": 0.004})
-				b.box("plank", Vector3(cx + q * hx, y0 + (hh + 1.35) * 0.5, cz + z), Vector3(0.03, hh - 1.35, hz * 2 / n - 0.006), {"col": Color(0.95, 0.9, 0.85), "bev": 0.004})
+				b.box("plank", Vector3(cx + q * hx, y0 + 0.35, cz + z), Vector3(0.03, 0.7, hz * 2 / n - 0.006), {"col": Color(0.95, 0.9, 0.85) * log_c, "bev": 0.004})
+				b.box("plank", Vector3(cx + q * hx, y0 + (hh + 1.35) * 0.5, cz + z), Vector3(0.03, hh - 1.35, hz * 2 / n - 0.006), {"col": Color(0.95, 0.9, 0.85) * log_c, "bev": 0.004})
 			else:
-				b.box("log", Vector3(cx + q * hx, y0 + hh * 0.5 - 0.05, cz + z), Vector3(0.03, hh + 0.05, hz * 2 / n - 0.006), {"col": Color(0.95, 0.9, 0.85), "bev": 0.004})
+				b.box("log", Vector3(cx + q * hx, y0 + hh * 0.5 - 0.05, cz + z), Vector3(0.03, hh + 0.05, hz * 2 / n - 0.006), {"col": Color(0.95, 0.9, 0.85) * log_c, "bev": 0.004})
 		if gable_win:
 			b.box("soot", Vector3(cx + q * (hx - 0.1), y0 + 1.0, cz), Vector3(0.02, 0.7, 0.62))
 			for z in [-0.3, 0.0, 0.3]:
-				b.box("paint", Vector3(cx + q * (hx + 0.03), y0 + 1.02, cz + z), Vector3(0.04, 0.74, 0.05), {"col": BLUEP * 2.4})
+				b.box("paint", Vector3(cx + q * (hx + 0.03), y0 + 1.02, cz + z), Vector3(0.04, 0.74, 0.05), {"col": trim * 2.4})
 			for y in [0.67, 1.02, 1.38]:
-				b.box("paint", Vector3(cx + q * (hx + 0.03), y0 + y, cz), Vector3(0.05, 0.05, 0.68), {"col": BLUEP * 2.4})
+				b.box("paint", Vector3(cx + q * (hx + 0.03), y0 + y, cz), Vector3(0.05, 0.05, 0.68), {"col": trim * 2.4})
 
 func _porch(b: MeshBuilder) -> void:
 	var g := GREY * 0.95
@@ -1252,51 +1269,48 @@ func _banya() -> void:
 	i.lathe("metal", Vector3(12.9, y, -3.1), [Vector2(0.001, 0.01), Vector2(0.10, 0.01), Vector2(0.14, 0.26), Vector2(0.147, 0.265), Vector2(0.135, 0.26), Vector2(0.10, 0.05), Vector2(0.001, 0.05)], 18, Color(1.3, 1.2, 1.1))
 
 # ---------------- двор ----------------
+# забор от a до e; gx — середина калитки
+func fence(a: Vector2, e: Vector2, bb: MeshBuilder, gx := 1e9, solid := true) -> void:
+	var L := a.distance_to(e)
+	var d := (e - a) / L
+	var an := atan2(-d.y, d.x)
+	var s := 0.0
+	while s < L:
+		var p := a + d * s
+		var miss := rng.randf() < 0.05
+		if not (absf(p.x - gx) < 0.62) and not miss:
+			var g := ground(p.x, p.y)
+			var ht := rng.randf_range(1.28, 1.5)
+			var bs := Basis(Vector3.UP, an) * Basis(Vector3.BACK, rng.randf_range(-0.05, 0.05) + (rng.randf_range(-0.35, 0.35) if rng.randf() < 0.03 else 0.0)) * Basis(Vector3.RIGHT, rng.randf_range(-0.05, 0.05))
+			bb.box("log", Vector3(p.x, g + ht * 0.5 - 0.02, p.y), Vector3(rng.randf_range(0.085, 0.12), ht, 0.022), {"basis": bs, "col": GREY * rng.randf_range(0.75, 1.1), "bev": 0.0, "solid": false})
+		s += 0.142
+	var k := 0.0
+	while k < L:
+		var p := a + d * k
+		var q := a + d * minf(k + 2.5, L)
+		if not (absf(p.x - gx) < 1.9):
+			for y in [0.4, 1.05]:
+				bb.beam("log", Vector3(p.x, ground(p.x, p.y) + y, p.y) + Vector3(-d.y, 0, d.x) * 0.03, Vector3(q.x, ground(q.x, q.y) + y, q.y) + Vector3(-d.y, 0, d.x) * 0.03, 0.04, 0.09, {"col": GREY * 0.85, "bev": 0.0, "solid": false})
+		bb.cyl("bark", Vector3(p.x, ground(p.x, p.y) - 0.2, p.y), Vector3(p.x, ground(p.x, p.y) + 1.42, p.y), 0.065, 0.055, 7, {"along": false, "cap": "endgrain"})
+		k += 2.5
+	var m: Vector2 = (a + e) * 0.5
+	if solid:
+		col(Vector3(m.x, 1.5, m.y), Vector3(L, 5, 0.3), Basis(Vector3.UP, an))
+
 func _yard() -> void:
 	var b := zone("yard_s", "")
 	var n := zone("yard_n", "")
 	# забор
-	var side := func(a: Vector2, e: Vector2, bb: MeshBuilder):
-		var L := a.distance_to(e)
-		var d := (e - a) / L
-		var an := atan2(-d.y, d.x)
-		var s := 0.0
-		while s < L:
-			var p := a + d * s
-			var miss := rng.randf() < 0.05
-			if not (absf(p.x + 1.0) < 0.62 and p.y > 16.0) and not miss:
-				var g := ground(p.x, p.y)
-				var ht := rng.randf_range(1.28, 1.5)
-				var bs := Basis(Vector3.UP, an) * Basis(Vector3.BACK, rng.randf_range(-0.05, 0.05) + (rng.randf_range(-0.35, 0.35) if rng.randf() < 0.03 else 0.0)) * Basis(Vector3.RIGHT, rng.randf_range(-0.05, 0.05))
-				bb.box("log", Vector3(p.x, g + ht * 0.5 - 0.02, p.y), Vector3(rng.randf_range(0.085, 0.12), ht, 0.022), {"basis": bs, "col": GREY * rng.randf_range(0.75, 1.1), "bev": 0.0, "solid": false})
-			s += 0.142
-		var k := 0.0
-		while k < L:
-			var p := a + d * k
-			var q := a + d * minf(k + 2.5, L)
-			if not (absf(p.x + 1.0) < 1.9 and p.y > 16.0):
-				for y in [0.4, 1.05]:
-					bb.beam("log", Vector3(p.x, ground(p.x, p.y) + y, p.y) + Vector3(-d.y, 0, d.x) * 0.03, Vector3(q.x, ground(q.x, q.y) + y, q.y) + Vector3(-d.y, 0, d.x) * 0.03, 0.04, 0.09, {"col": GREY * 0.85, "bev": 0.0, "solid": false})
-			bb.cyl("bark", Vector3(p.x, ground(p.x, p.y) - 0.2, p.y), Vector3(p.x, ground(p.x, p.y) + 1.42, p.y), 0.065, 0.055, 7, {"along": false, "cap": "endgrain"})
-			k += 2.5
-		var m: Vector2 = (a + e) * 0.5
-		col(Vector3(m.x, 1.5, m.y), Vector3(L, 5, 0.3), Basis(Vector3.UP, an))
 	var r := YARD
-	side.call(Vector2(r.position.x, r.end.y), Vector2(-1.6, r.end.y), b)
-	side.call(Vector2(-0.4, r.end.y), r.end, b)
-	side.call(Vector2(r.end.x, r.end.y), Vector2(r.end.x, r.position.y), n)
-	side.call(Vector2(r.end.x, r.position.y), r.position, n)
-	side.call(r.position, Vector2(r.position.x, r.end.y), n)
-	# калитка (закрыта)
+	fence(Vector2(r.position.x, r.end.y), Vector2(-1.6, r.end.y), b, -1.0)
+	fence(Vector2(-0.4, r.end.y), r.end, b, -1.0)
+	fence(Vector2(r.end.x, r.end.y), Vector2(r.end.x, r.position.y), n)
+	fence(Vector2(r.end.x, r.position.y), r.position, n)
+	fence(r.position, Vector2(r.position.x, r.end.y), n)
+	# столбы калитки (сама калитка — в village.gd: она открывается)
 	for x in [-1.66, -0.34]:
 		b.cyl("log", Vector3(x, -0.2, 17), Vector3(x, 1.95, 17), 0.09, 0.08, 10, {"cap": "endgrain"})
 	b.box("wood", Vector3(-1.0, 2.0, 17), Vector3(1.75, 0.1, 0.16), {"col": GREY, "bev": 0.015})
-	for i in 8:
-		b.box("log", Vector3(-1.52 + i * 0.148, 0.80 + 0.05 * sin(i * 0.45), 17.0), Vector3(0.115, 1.4 + 0.1 * sin(i * 0.45), 0.024), {"col": GREY * rng.randf_range(0.8, 1.05), "bev": 0.0, "solid": false})
-	for y in [0.35, 1.15]:
-		b.box("wood", Vector3(-1.0, y, 16.96), Vector3(1.15, 0.09, 0.035), {"col": GREY})
-	b.beam("wood", Vector3(-1.5, 0.4, 16.955), Vector3(-0.5, 1.1, 16.955), 0.03, 0.08, {"col": GREY})
-	col(Vector3(-1, 1.5, 17), Vector3(1.6, 5, 0.3))
 	_well(b, Vector3(4.6, ground(4.6, 9.8), 9.8))
 	_outhouse(n, Vector3(-10.2, ground(-10.2, -8.6), -8.6))
 	# бельевая верёвка с простынями
@@ -1468,13 +1482,15 @@ func _grass() -> void:
 	_apply_gao(m)
 	var mesh := g.build(func(_m): return m)
 	var cells := {}
-	for i in 15000:
+	for i in 19000:
 		var p := Vector2(rng.randf_range(-24, 30), rng.randf_range(-22, 25))
+		if i >= 15000:      # за дорогой
+			p = Vector2(rng.randf_range(-22, 25), rng.randf_range(24.4, 38))
 		var inside := YARD.has_point(p)
 		if not inside and rng.randf() < 0.35:
 			continue
 		var pd := path_d(p)
-		if pd < 0.5 or _dist_rect(HOUSE.grow(0.38), p) <= 0.0 or _dist_rect(BANYA.grow(0.3), p) <= 0.0 or Rect2(-4.6, 4, 2.4, 2.9).has_point(p) or Rect2(-10.9, -9.3, 1.4, 1.5).has_point(p):
+		if pd < 0.5 or Village.lot_d(p) < 0.35 or _dist_rect(HOUSE.grow(0.38), p) <= 0.0 or _dist_rect(BANYA.grow(0.3), p) <= 0.0 or Rect2(-4.6, 4, 2.4, 2.9).has_point(p) or Rect2(-10.9, -9.3, 1.4, 1.5).has_point(p):
 			continue
 		if Rect2(3.9, 9.1, 1.4, 1.4).has_point(p) or Rect2(5.3, -1.1, 0.7, 3.0).has_point(p) or (Rect2(-12.7, 4.4, 4.0, 5.8).has_point(p) and rng.randf() < 0.8):
 			continue
@@ -1571,7 +1587,7 @@ func _forest() -> void:
 		tries += 1
 		var p := Vector2(rng.randf_range(-42, 48), rng.randf_range(-40, 38))
 		var d := _dist_rect(YARD, p)
-		if d < 1.8 or absf(p.y - 21.0) < 3.4 or (d > 14 and rng.randf() < 0.55):
+		if d < 1.8 or absf(p.y - 21.0) < 4.6 or Village.lot_d(p) < 3.2 or Rect2(-7.5, 24, 22, 14.5).has_point(p) or Village.front(p) or (d > 14 and rng.randf() < 0.55):
 			continue
 		var ok := true
 		for q in placed:
@@ -1596,7 +1612,7 @@ func _forest() -> void:
 	var apple := _bare_mesh(61, 3.0, "bark", 0.62, 3)
 	var birch := _bare_mesh(66, 9.0, "birch", 0.42, 3)
 	for q in [[apple, -9.5, 0.6, 1.0, 0.0], [apple, -11.0, -4.2, 0.9, 2.0], [apple, 8.4, 11.6, 1.08, 4.0], [apple, 15.5, 6.5, 0.95, 1.1], [apple, 3.0, -9.5, 1.0, 3.0],
-		[birch, 1.9, 14.6, 1.0, 0.5], [birch, 17.6, -0.5, 0.95, 2.2], [birch, -12.6, 13.6, 1.1, 1.0], [birch, 6.5, -12.2, 1.05, 3.3], [birch, -5.0, 24.6, 1.1, 5.0], [birch, 8.0, 25.2, 1.2, 2.7], [birch, 21.8, 9.0, 1.0, 0.1]]:
+		[birch, 1.9, 14.6, 1.0, 0.5], [birch, 17.6, -0.5, 0.95, 2.2], [birch, -12.6, 13.6, 1.1, 1.0], [birch, 6.5, -12.2, 1.05, 3.3], [birch, -5.0, 26.6, 1.1, 5.0], [birch, 10.4, 27.2, 1.2, 2.7], [birch, 21.8, 9.0, 1.0, 0.1]]:
 		var mi := MeshInstance3D.new()
 		mi.mesh = q[0]
 		mi.position = Vector3(q[1], ground(q[1], q[2]), q[2])

@@ -21,6 +21,7 @@ const TILE := {
 }
 
 var bufs := {}
+var no_bev := false          # дальние дома: без фасок, вчетверо меньше треугольников
 var solids: Array = []      # [Transform3D, size]
 var rng := RandomNumberGenerator.new()
 
@@ -56,7 +57,7 @@ func box(m: String, c: Vector3, s: Vector3, o := {}) -> void:
 	var col: Color = o.get("col", Color.WHITE)
 	var mode: String = o.get("uv", "grain")
 	var h := s * 0.5
-	var bev: float = min(o.get("bev", 0.006), min(h.x, min(h.y, h.z)) * 0.45)
+	var bev: float = 0.0 if no_bev else min(o.get("bev", 0.006), min(h.x, min(h.y, h.z)) * 0.45)
 	if o.get("solid", s.x * s.y * s.z > 0.004):
 		solids.append([Transform3D(bas, c), s])
 	var b := buf(m)

@@ -14,6 +14,7 @@ var act_btn: Button
 var cap: Label            # мысли героя
 var goal_l: Label         # что делать
 var cap_tw: Tween
+var sheet: Panel          # записка
 var black_tw: Tween
 
 func _circle(d: float, fill: Color, line: Color) -> Panel:
@@ -122,11 +123,54 @@ func say(t: String, dur := 0.0) -> void:
 	if cap_tw:
 		cap_tw.kill()
 	cap.text = t
+	cap.add_theme_color_override("font_color", Color(0.93, 0.90, 0.84))
 	cap.modulate.a = 0.0
 	cap_tw = create_tween()
 	cap_tw.tween_property(cap, "modulate:a", 1.0, 0.35)
 	cap_tw.tween_interval(dur if dur > 0.0 else 2.2 + t.length() * 0.055)
 	cap_tw.tween_property(cap, "modulate:a", 0.0, 0.9)
+
+# чужой голос — другим цветом
+func voice(t: String, dur := 4.0) -> void:
+	say(t, dur)
+	cap.add_theme_color_override("font_color", Color(0.86, 0.42, 0.34))
+
+# лист бумаги поверх экрана; пустая строка — убрать
+func paper(t: String) -> void:
+	if sheet == null:
+		sheet = Panel.new()
+		var s := StyleBoxFlat.new()
+		s.bg_color = Color(0.80, 0.74, 0.60)
+		s.border_color = Color(0.45, 0.36, 0.24, 0.8)
+		s.set_border_width_all(3)
+		s.shadow_color = Color(0, 0, 0, 0.7)
+		s.shadow_size = 26
+		sheet.add_theme_stylebox_override("panel", s)
+		sheet.set_anchors_preset(Control.PRESET_CENTER)
+		sheet.offset_left = -270; sheet.offset_right = 270
+		sheet.offset_top = -318; sheet.offset_bottom = 66
+		sheet.pivot_offset = Vector2(270, 192)
+		sheet.rotation = -0.02
+		sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var l := Label.new()
+		l.name = "l"
+		l.add_theme_font_size_override("font_size", 21)
+		l.add_theme_color_override("font_color", Color(0.13, 0.10, 0.20))
+		l.add_theme_constant_override("line_spacing", 3)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 30)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sheet.add_child(l)
+		root.add_child(sheet)
+		root.move_child(sheet, black.get_index())
+	if t != "":
+		(sheet.get_node("l") as Label).text = t
+	sheet.visible = true
+	var tw := create_tween()
+	tw.tween_property(sheet, "modulate:a", 1.0 if t != "" else 0.0, 0.4).from(0.0 if t != "" else 1.0)
+	if t == "":
+		tw.tween_callback(func(): sheet.visible = false)
 
 func goal(t: String) -> void:
 	goal_l.text = t
