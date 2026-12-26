@@ -1,3 +1,4 @@
 /build/
 .godot/
 *.log
+__pycache__/
