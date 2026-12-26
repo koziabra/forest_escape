@@ -122,8 +122,8 @@ func setup(design: Dictionary, body := {}) -> void:
 		var p := {id = id, cell = c, rot = rot, g = g, basis = b, side = Parts.side(c), alive = true, cells = Parts.cells(id, c, g), hp = 100.0, mod = g.get("mod", "") if id in Parts.HOLLOW else ""}
 		_locate(p)
 		p.mass0 = Parts.mass(id, g)
-		p.size = Parts.size(id, g)
-		p.box = Parts.box(id, g)
+		p.size = Parts.size(id, g, p.side)
+		p.box = Parts.box(id, g, p.side)
 		if p.mod != "":
 			p.amt = Parts.mod_amount(g)
 			p.mod0 = Parts.MODS[p.mod][9]
@@ -139,7 +139,7 @@ func setup(design: Dictionary, body := {}) -> void:
 		p.node.transform = Parts.place(c, rot, id, g)
 		mounted.add_child(p.node)
 		var cs := CollisionShape3D.new()
-		cs.shape = Parts.shape(id, g)
+		cs.shape = Parts.shape(id, g, p.side)
 		cs.position = p.pos
 		if id in ["track", "wheel", "wheel_s", "gear"]:
 			cs.position.y += 0.1
@@ -171,7 +171,7 @@ func _locate(p: Dictionary) -> void:
 	p.pos = Vector3(p.cell) + Parts.basis_of(p.rot) * (Parts.center(p.id, p.cell, p.g) + Parts.offset(p.id, p.cell, p.g))
 
 ## Клетки деталей, соединённых с кабиной.
-static func connected(design: Dictionary) -> Array:
+static func connected(design: Dictionary, from = null) -> Array:
 	var occ := {}
 	var start = null
 	for c in design:
@@ -179,6 +179,7 @@ static func connected(design: Dictionary) -> Array:
 			occ[q] = c
 		if design[c][0] == "cockpit":
 			start = c
+	if from != null: start = from
 	if start == null:
 		return []
 	var seen := {start: true}
@@ -214,6 +215,7 @@ func _mass_props() -> void:
 		p.mass = _pmass(p)
 		m += p.mass
 		com += p.pos * p.mass
+		if p.mod != "": com += p.basis * Parts.mod_shift(p.g) * (p.mass - p.mass0)
 	com /= m
 	var inert := Vector3.ZERO
 	for p in parts:
@@ -231,6 +233,9 @@ func _rebuild() -> void:
 	base_power = 0.0
 	radius = 2.0
 	if parts.is_empty():
+		speed = 0.0
+		for t in tracks: t.queue_free()
+		tracks.clear()
 		return
 	_mass_props()
 	var rad := 0.0
@@ -258,6 +263,7 @@ func _rebuild() -> void:
 			"track", "wheel", "wheel_s", "gear":
 				p.r = Parts.val(id, g, "r") + (0.03 if id == "track" else 0.0)
 				p.w = Parts.val(id, g, "w")
+				p.cmb = deg_to_rad(Parts.val(id, g, "cmb")) * p.side
 				p.trav = Parts.val(id, g, "trav")
 				p.str = deg_to_rad(Parts.val(id, g, "str")) if id.begins_with("wheel") else 0.0
 				if id.begins_with("wheel") and p.hp < 60.0: # спустило колесо
@@ -276,21 +282,21 @@ func _rebuild() -> void:
 				var sp := Parts.val(id, g, "sp")
 				var swp := deg_to_rad(Parts.val(id, g, "swp"))
 				var dih := deg_to_rad(Parts.val(id, g, "dih")) if id != "fin" else 0.0
-				var ch := Parts.val(id, g, "ch") if id == "wing" else 1.0
-				p.area = (0.45 + 0.55 * clampf(p.hp / 70.0, 0.0, 1.0)) * sp * ch * (1.0 - (Parts.val(id, g, "tap") / 200.0 if id == "wing" else (Parts.val(id, g, "tap") - 25.0) / 230.0))
+				var ch := Parts.val(id, g, "ch")
+				p.area = (0.45 + 0.55 * clampf(p.hp / 70.0, 0.0, 1.0)) * Parts.lift_area(id, p.side, g)
 				p.swp = swp
 				p.fr = Basis(Vector3.BACK, dih * p.side) # собственная система панели с учётом поперечного V
 				p.inc = deg_to_rad(Parts.val(id, g, "inc")) if id != "fin" else 0.0
-				p.thk = Parts.val(id, g, "thk") / 100.0 if id == "wing" else 0.09
+				p.thk = Parts.val(id, g, "thk") / 100.0
 				p.cam = Parts.val(id, g, "cam") * 0.018 if id == "wing" else 0.0
-				p.defl = deg_to_rad(Parts.val(id, g, "defl")) if id != "wing" else Parts.val(id, g, "ail") / 100.0 * 0.33
+				p.defl = deg_to_rad(Parts.val(id, g, "defl")) * Parts.val(id, g, "ailw") / 29.0 if id != "wing" else Parts.val(id, g, "ail") / 100.0 * 0.33 * Parts.val(id, g, "ailw") / 29.0
 				p.flp = Parts.val(id, g, "flp") / 100.0 if id == "wing" else 0.0
 				p.ac = p.pos + Vector3(0, 0, -0.25 * ch if id == "wing" else -0.2)
 				p.lmax = p.area * 24000.0 * (p.thk / 0.12)
 				p.over = 0.0
 				if id == "wing":
 					wa += p.area
-					wx = maxf(wx, absf(p.pos.x - com.x) + sp * 0.5)
+					wx = maxf(wx, absf(p.pos.x - com.x) + sp * 0.5 + 0.4 * Parts.val(id, g, "wlt")) # законцовка снижает индуктивное сопротивление
 				aero.append(p)
 			"prop", "jet":
 				if not p.has("spool"):
@@ -328,6 +334,7 @@ func _rebuild() -> void:
 			if not p.has("mag"):
 				p.mag = {"turret": 10, "auto": 200, "mg": 1500}.get(id, 0)
 			guns.append(p)
+	if wreck: base_power = 0.0
 	cooling = turbo_heat * 1.25 + rad
 	if wa > 0.0:
 		wing_ar = clampf(4.0 * wx * wx / wa, 1.0, 20.0)
@@ -488,6 +495,7 @@ func _snap(p: Dictionary, keep: int) -> bool:
 	var tap := Parts.val("wing", p.g, "tap") / 100.0
 	var mid := ch * (1.0 - tap * keep / sp)
 	var og: Dictionary = p.g.duplicate(true)
+	for k in ["cor"]: og.erase(k)
 	og.sp = sp - keep
 	og.ch = maxf(mid, 1.0)
 	og.tap = 100.0 * (1.0 - ch * (1.0 - tap) / mid)
@@ -503,6 +511,8 @@ func _snap(p: Dictionary, keep: int) -> bool:
 	ocs.shape = Parts.shape("wing", og)
 	o.shape = ocs
 	var g: Dictionary = p.g.duplicate(true)
+	g.erase("cor")
+	g.wlt = 0
 	g.sp = keep
 	g.tap = 100.0 * tap * keep / sp
 	p.g = g
@@ -681,6 +691,15 @@ func _physics_process(dt: float) -> void:
 	if parts.is_empty() or freeze:
 		return
 	time += dt
+	if wreck:
+		in_x = 0.0
+		in_y = 0.0
+		in_yaw = 0.0
+		in_lift = -1.0
+		throttle = 0.0
+		fire1 = false
+		fire2 = false
+		has_aim = false
 	_handle_damage()
 	if not dead.is_empty():
 		var dd := dead.duplicate()
@@ -691,7 +710,7 @@ func _physics_process(dt: float) -> void:
 	for w in wheels:
 		if w.has("thrown"):
 			w.thrown -= dt
-			if w.thrown <= 0.0:
+			if w.thrown <= 0.0 and not wreck:
 				w.erase("thrown")
 				w.hp = maxf(w.hp, 70.0)
 				stale = true
@@ -898,7 +917,7 @@ func _gear_sign() -> float: # какие колёса шасси рулят: о�
 func _spin_wheel(w: Dictionary, a: float) -> void:
 	if in_view:
 		w.ang = fposmod(w.ang + a, TAU)
-		w.node.get_node("wheel").basis = (Basis(Vector3.UP, w.get("sa", 0.0)) * Basis(Vector3.RIGHT, -w.ang)).scaled_local(w.scl)
+		w.node.get_node("wheel").basis = (Basis(Vector3.BACK, w.cmb) * Basis(Vector3.UP, w.get("sa", 0.0)) * Basis(Vector3.RIGHT, -w.ang)).scaled_local(w.scl)
 
 func _water(_dt: float) -> void:
 	in_water = false
@@ -1280,7 +1299,8 @@ func muzzle(g: Dictionary) -> Transform3D:
 		var tr := pt.global_transform.orthonormalized()
 		return Transform3D(tr.basis, tr * Vector3(o.x, o.y, -(gd.tip - (1.2 if g.id == "turret" else 0.3))))
 	var bs: Basis = (global_basis * g.basis).orthonormalized()
-	return Transform3D(bs, to_global(g.pos) + bs * Vector3(o.x, o.y, -gd.tip))
+	var sh := Parts.nudge(Parts.warp_of(g.id, g.side, g.g), Vector3(0, 0, -0.5)) if Parts.warped(g.id, g.g) else Vector3.ZERO
+	return Transform3D(bs, to_global(g.pos) + bs * (Vector3(o.x, o.y, -gd.tip) + sh))
 
 func _aim_turret(g: Dictionary, gd: Dictionary, dt: float) -> void:
 	var y: Node3D = g.node.get_node("yaw")
@@ -1293,7 +1313,7 @@ func _aim_turret(g: Dictionary, gd: Dictionary, dt: float) -> void:
 	var tm: float = dist / gd.v * (1.0 + 0.5 * gd.k * dist)
 	to.y += 4.9 * tm * tm # баллистический вычислитель: поправка на падение снаряда
 	to -= linear_velocity * tm
-	var l := to * global_basis
+	var l: Vector3 = to * (global_basis * g.basis) # башня может стоять под наклоном
 	var ty := atan2(-l.x, -l.z)
 	var tp := atan2(l.y, Vector2(l.x, l.z).length())
 	var rate := deg_to_rad(Parts.val(g.id, g.g, "spd"))
@@ -1309,6 +1329,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var com_g := global_transform * com
 		var v := prev_v + prev_w.cross(at - com_g) - state.get_contact_collider_velocity_at_position(i)
 		var hit := -v.dot(n)
+		var col = state.get_contact_collider_object(i)
+		if col is StaticBody3D and col.has_meta("trees") and world:
+			var ti := state.get_contact_collider_shape(i)
+			if world.felled.has(ti): continue
+			var e: float = world.tree_energy(ti)
+			var ke := 0.5 * mass * hit * hit
+			if ke > e and hit > 0.8:
+				world.fell(ti, v)
+				# дерево забирает только свою энергию, машина едет дальше
+				state.linear_velocity = prev_v * sqrt(1.0 - minf(e / ke, 1.0))
+				state.angular_velocity = prev_w * 0.8
+				var o0 = shape_owner_get_owner(shape_find_owner(state.get_contact_local_shape(i)))
+				if o0 and o0.has_meta("part"): # лёгкую деталь (крыло) ствол ломает, броню — нет
+					hit = minf(hit, sqrt(6.0 * e / clampf(o0.get_meta("part").mass0 * 5.0, 100.0, mass)))
 		if hit > 3.5:
 			var o = shape_owner_get_owner(shape_find_owner(state.get_contact_local_shape(i)))
 			if o and o.has_meta("part"):
@@ -1328,7 +1362,7 @@ func _handle_damage() -> void:
 		if fx: fx.sparks(to_global(top[2]), global_basis * top[3], top[1] * 6.0)
 		dent_t = 0.1
 	for h in hits:
-		if h[1] < 7.0: continue
+		if h[1] < 7.0 or not parts.has(h[0]): continue
 		var reach := (h[1] as float) / 14.0
 		if h == top and h[0].alive:
 			if h[0].id == "wing" and h[1] < 30.0 and h[1] > 8.0 and _snap(h[0], 0): continue
@@ -1336,7 +1370,7 @@ func _handle_damage() -> void:
 			stale = true
 		for p in parts:
 			var d: float = (p.pos - h[0].pos).length()
-			if p.alive and d < reach and h[1] * (1.0 - 0.5 * d / reach) > Parts.T[p.id].brk * (1.0 if not p.id in ["armor", "wedge"] else clampf(0.8 + Parts.val(p.id, p.g, "arm") / 350.0, 0.7, 1.7)):
+			if p.alive and d < reach and h[1] * (1.0 - 0.5 * d / reach) > Parts.T[p.id].brk * (1.0 if not p.id in ["armor", "wedge"] else clampf(0.8 + Parts.val(p.id, p.g, "arm") / 350.0, 0.7, 1.7)) * _shelter(p, h[0]):
 				p.alive = false
 				p.burst = h[1] > Parts.T[p.id].brk * 2.2 and p == h[0]
 				gone.append(p)
@@ -1346,6 +1380,27 @@ func _handle_damage() -> void:
 		return
 	if not gone.is_empty():
 		_remove(gone, true)
+
+## Деталь, закрытую со всех сторон, удар достаёт хуже: первыми сминаются соседи.
+func _shelter(p: Dictionary, struck: Dictionary) -> float:
+	if p == struck: return 1.0
+	var n := 0
+	for d in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]:
+		var o = by_cell.get(p.cell + d)
+		if o != null and o != p and o.alive: n += 1
+	return 1.0 + 0.16 * n
+
+var wreck := false       # кабины нет: остов лежит и катится, но не управляется
+
+## Самый большой связный кусок: он и остаётся остовом, когда погибла кабина.
+static func biggest(design: Dictionary) -> Array:
+	var best := []
+	var left := design.duplicate()
+	while not left.is_empty():
+		var got := connected(left, left.keys()[0])
+		if got.size() > best.size(): best = got
+		for c in got: left.erase(c)
+	return best
 
 func _remove(gone: Array, debris: bool) -> void:
 	var com_old := to_global(com)
@@ -1357,7 +1412,13 @@ func _remove(gone: Array, debris: bool) -> void:
 	for p in parts:
 		design[p.cell] = [p.id, p.rot, p.g]
 	var ok := {}
-	for c in connected(design):
+	var con := connected(design)
+	if con.is_empty() and not design.is_empty():
+		con = biggest(design)
+		if not wreck:
+			wreck = true
+			lights = false
+	for c in con:
 		ok[c] = true
 	for p in parts.duplicate():
 		if not ok.has(p.cell):
@@ -1367,11 +1428,24 @@ func _remove(gone: Array, debris: bool) -> void:
 		_break_up(pieces)
 	else:
 		for p in pieces: p.node.queue_free()
+	_drop_belts()
 	_rebuild()
 	if not parts.is_empty():
 		linear_velocity += angular_velocity.cross(to_global(com) - com_old)
 	else:
 		freeze = true
+
+## Лента, у которой пропал хоть один каток, рвётся и остаётся на земле.
+func _drop_belts() -> void:
+	var on := {}
+	for p in parts: on[p.node] = p
+	for t in tracks.duplicate():
+		if t.hubs.all(func(h): return is_instance_valid(h) and on.has(h.get_parent())): continue
+		tracks.erase(t)
+		for h in t.hubs:
+			if is_instance_valid(h) and on.has(h.get_parent()): on[h.get_parent()].thrown = 24.0 / (1.0 + crew * 0.5)
+		if fx: fx.belt(t, linear_velocity)
+		else: t.queue_free()
 
 ## Убирает деталь из машины и открывает рваный срез у соседей.
 func _take(p: Dictionary) -> bool:

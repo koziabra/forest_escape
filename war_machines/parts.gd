@@ -69,6 +69,37 @@ static var EXTRA := {
 	"rockets": [["pdr", "Толщина блока", 50, 200, 5, 100, "%"], ["pdl", "Длина блока", 60, 300, 5, 100, "%"], ["pns", "Обтекатель", ["Нет", "Есть"], 1]],
 	"bomb": [["bln", "Удлинение", 60, 200, 5, 100, "%"], ["fnn", "Стабилизаторы", 0, 8, 1, 4, ""]],
 }
+## Растяжение деталей, у которых нет размеров в метрах.
+const STRETCH := [["kx", "Растянуть вширь", 30, 300, 5, 100, "%"], ["ky", "Растянуть вверх", 30, 300, 5, 100, "%"], ["kz", "Растянуть в длину", 30, 300, 5, 100, "%"]]
+const STRETCHY := ["turret", "auto", "mg", "rockets", "bomb", "jet", "prop", "tail", "rotor", "screw", "gear"]
+const TURNABLE := ["turret", "auto", "mg", "rockets", "bomb", "jet", "prop"]
+const HUB := ["hbs", "Размер втулки", 40, 250, 5, 100, "%"]
+## Мелкие узлы деталей.
+const MORE := {
+	"cockpit": [["hts", "Размер люка", 50, 150, 5, 100, "%"], ["htp", "Перископы", 0, 10, 1, 5, ""]],
+	"diesel": [["exl", "Длина труб", 40, 400, 10, 100, "%"], ["exd", "Толщина труб", 50, 250, 10, 100, "%"], ["exa", "Наклон труб", -80, 80, 5, 0, "°"]],
+	"motor": [["exl", "Длина труб", 40, 400, 10, 100, "%"], ["exd", "Толщина труб", 50, 250, 10, 100, "%"], ["exa", "Наклон труб", -80, 80, 5, 0, "°"]],
+	"frame": [["nds", "Размер узлов", 0, 300, 10, 100, "%"]],
+	"track": [["sprd", "Концевая звезда", 50, 170, 5, 100, "%"], ["sprt", "Зубья звезды", 0, 24, 1, 11, ""], ["sph", "Высота звезды", -0.3, 0.4, 0.05, 0, "м"], ["ovr", "Вынос звезды", 0, 0.9, 0.05, 0.3, "м"], ["ret", "Верхний ролик", ["Нет", "Есть"], 1], ["arw", "Толщина рычага", 40, 250, 10, 100, "%"], HUB, ["nut", "Болты", 0, 16, 1, 8, ""]],
+	"wheel": [["cmb", "Развал", -25, 25, 1, 0, "°"], ["prf", "Скругление шины", 10, 200, 10, 100, "%"], HUB, ["nut", "Болты", 0, 16, 1, 8, ""], ["axl", "Толщина оси", 40, 250, 10, 100, "%"], ["spr", "Толщина пружины", 0, 250, 10, 100, "%"]],
+	"wheel_s": [["cmb", "Развал", -25, 25, 1, 0, "°"], ["prf", "Скругление шины", 10, 200, 10, 100, "%"], HUB, ["nut", "Болты", 0, 16, 1, 8, ""], ["axl", "Толщина оси", 40, 250, 10, 100, "%"], ["spr", "Толщина пружины", 0, 250, 10, 100, "%"]],
+	"gear": [["cmb", "Развал", -25, 25, 1, 0, "°"], ["prf", "Скругление шины", 10, 200, 10, 100, "%"], HUB, ["nut", "Болты", 0, 16, 1, 8, ""], ["dor", "Створка", ["Нет", "Есть"], 0]],
+	"screw": [HUB], "tail": [HUB],
+	"prop": [HUB, ["oil", "Воздухозаборник", ["Нет", "Снизу", "Сверху"], 0]],
+	"rotor": [HUB, ["mst", "Высота мачты", 60, 300, 10, 100, "%"]],
+	"jet": [["inl", "Воздухозаборник", 60, 130, 5, 100, "%"], ["cne", "Конус на входе", 0, 400, 10, 100, "%"]],
+	"wing": [["ailw", "Ширина рулей", 15, 45, 1, 29, "%"], ["wlt", "Законцовка вверх", 0, 1.5, 0.05, 0, "м"]],
+	"stab": [["ch", "Ширина", 0.5, 1.8, 0.05, 1.0, "м"], ["thk", "Толщина профиля", 4, 24, 1, 9, "%"], ["ailw", "Ширина руля", 15, 45, 1, 29, "%"], ["wlt", "Шайба на конце", 0, 1.5, 0.05, 0, "м"]],
+	"fin": [["ch", "Ширина", 0.5, 1.8, 0.05, 1.0, "м"], ["thk", "Толщина профиля", 4, 24, 1, 9, "%"], ["ailw", "Ширина руля", 15, 45, 1, 29, "%"]],
+	"turret": [["cps", "Размер башенки", 40, 180, 5, 100, "%"], ["cpx", "Башенка вбок", -1, 1, 0.05, 0, "м"], ["cpz", "Башенка назад", -1, 1, 0.05, 0, "м"], ["ant", "Длина антенны", 20, 300, 10, 100, "%"], ["smk", "Дымовые гранатомёты", 0, 12, 1, 0, ""], ["bsk", "Корзина сзади", ["Нет", "Есть"], 0], ["rng", "Погон", 50, 130, 5, 100, "%"]],
+	"auto": [["cps", "Размер башенки", 40, 180, 5, 100, "%"], ["cpx", "Башенка вбок", -1, 1, 0.05, 0, "м"], ["cpz", "Башенка назад", -1, 1, 0.05, 0, "м"], ["ant", "Длина антенны", 20, 300, 10, 100, "%"], ["smk", "Дымовые гранатомёты", 0, 12, 1, 0, ""], ["bsk", "Корзина сзади", ["Нет", "Есть"], 0], ["rng", "Погон", 50, 130, 5, 100, "%"]],
+	"mg": [["pyl", "Высота крепления", 0, 200, 10, 100, "%"], ["box", "Патронный короб", ["Нет", "Есть"], 1]],
+	"rockets": [["pyl", "Высота крепления", 0, 200, 10, 100, "%"]],
+	"bomb": [["pyl", "Высота крепления", 0, 200, 10, 100, "%"]],
+	"lamp": [["lfm", "Форма", ["Круглая", "Квадратная", "Прожектор"], 0], ["lst", "Ножка", ["Нет", "Есть"], 1], ["rng", "Дальность", 20, 200, 10, 90, "м"]],
+}
+## Цвета узлов: у каждого материала детали свой.
+const SLOTS := {"dark": "Тёмные узлы", "metal": "Металл", "rubber": "Резина", "glass": "Стекло", "red": "Яркие узлы"}
 const METAL := ["met", "Материал", ["Сталь", "Алюминий", "Композит"], 0]
 const PARAMS := {
 	"cockpit": [["arm", "Броня", 2, 300, 1, 15, "мм"]],
@@ -118,10 +149,11 @@ const PATTERNS := ["Однотонный", "Камуфляж", "Полосы", "
 static var _pc := {}
 static func params(id: String) -> Array:
 	if not _pc.has(id):
-		var a: Array = (DIM if id in SIZED else []) + PARAMS.get(id, PARAMS.get("wheel")) + EXTRA.get(id, [])
+		var a: Array = (DIM if id in SIZED else []) + PARAMS.get(id, PARAMS.get("wheel")) + EXTRA.get(id, []) + MORE.get(id, [])
 		if id in HULL: a = a + [["rnd", "Скругление", 0, 100, 5, RND[id], "%"], ["pan", "Швы", ["Гладко", "Сварка", "Заклёпки"], 2 if id == "alu" or id == "nose" else 0]]
-		if id != "track": a = a + MOVE
-		if id in SIZED or id in ["mg", "rockets"]: a = a + TURN.filter(func(t): return t[0] != "pit" or id != "mg" and id != "rockets")
+		if id in STRETCHY: a = a + STRETCH
+		a = a + (MOVE if id != "track" else MOVE.slice(0, 2))
+		if id in SIZED or id in TURNABLE: a = a + TURN.filter(func(t): return a.all(func(q): return q[0] != t[0]))
 		_pc[id] = a
 		_pi[id] = {}
 		for p in a: _pi[id][p[0]] = p
@@ -159,7 +191,7 @@ static func corners(id: String, g: Dictionary) -> PackedVector3Array:
 ## Настройки для детали по другую сторону зеркала.
 static func mirror_cfg(g: Dictionary) -> Dictionary:
 	var o := g.duplicate(true)
-	for k in ["yw", "rol", "ptx"]:
+	for k in ["yw", "rol", "ptx", "cpx", "bhx", "mx"]:
 		if o.has(k): o[k] = -float(o[k])
 	if g.has("cor"):
 		var c := []
@@ -169,18 +201,148 @@ static func mirror_cfg(g: Dictionary) -> Dictionary:
 		o.cor = c
 	return o
 
+## Границы детали до лепки, в координатах её узла.
+static func _box0(id: String, s: float, g: Dictionary) -> AABB:
+	match id:
+		"wing", "stab", "fin":
+			var sp := val(id, g, "sp")
+			var ch := val(id, g, "ch")
+			var t := maxf(ch * val(id, g, "thk") / 100.0, 0.1)
+			var up := sp * tan(deg_to_rad(val(id, g, "dih")))
+			var bk := sp * tan(deg_to_rad(val(id, g, "swp")))
+			var z0 := -0.5 + minf(bk, 0.0)
+			var zl := ch + absf(bk)
+			if id == "fin": return AABB(Vector3(-t * 0.5, -0.5, z0), Vector3(t, sp, zl))
+			return AABB(Vector3(-0.5 if s > 0.0 else 0.5 - sp, minf(up, 0.0) - t * 0.5, z0), Vector3(sp, t + absf(up), zl))
+		"turret", "auto":
+			var b := AABB(Vector3(0, -0.4, 0), Vector3.ZERO)
+			for c in _cage(id, g):
+				for q in c.p: b = b.expand(q)
+			return b
+		"rotor": return AABB(Vector3(-0.5, -0.52, -0.65), Vector3(1, 1.25, 1.3))
+		"track": return AABB(Vector3(-0.5, -0.3, -0.5), Vector3(1, 0.82, 1))
+		"gear": return AABB(Vector3(-0.15, -0.45, -0.15), Vector3(0.3, 0.95, 0.5))
+		"wheel", "wheel_s": return AABB(Vector3(-0.5, -0.25, -0.2), Vector3(1, 0.7, 0.4))
+	var z := _size0(id, g)
+	return AABB(-z * 0.5, z)
+
+## Деталь растянута или вылеплена вручную?
+static func warped(id: String, g: Dictionary) -> bool:
+	if id in HULL: return false
+	if g.has("cor"): return true
+	return id in STRETCHY and (val(id, g, "kx") != 100.0 or val(id, g, "ky") != 100.0 or val(id, g, "kz") != 100.0)
+
+## Восемь углов любой детали в координатах её узла.
+static func cage(id: String, s: float, g: Dictionary) -> PackedVector3Array:
+	if id in HULL: return corners(id, g)
+	var b := _box0(id, s, g)
+	var k := Vector3(val(id, g, "kx"), val(id, g, "ky"), val(id, g, "kz")) / 100.0 if id in STRETCHY else Vector3.ONE
+	var o := b.get_center()
+	if id in ["turret", "auto"]: o.y = b.position.y # башня растёт от погона вверх
+	var cor = g.get("cor")
+	var out := PackedVector3Array()
+	for i in 8:
+		var p := b.position + b.size * (Hull.unit(i) + Vector3.ONE * 0.5)
+		p = o + (p - o) * k
+		if cor is Array and cor.size() == 24: p += Vector3(cor[i * 3], cor[i * 3 + 1], cor[i * 3 + 2])
+		out.append(p)
+	return out
+
+## Коэффициенты трилинейного сдвига: [границы, 8 векторов].
+static func warp_of(id: String, s: float, g: Dictionary) -> Array:
+	var b := _box0(id, s, g)
+	b.size = b.size.max(Vector3.ONE * 0.02)
+	var p := cage(id, s, g)
+	var d := PackedVector3Array()
+	for i in 8: d.append(p[i] - (b.position + b.size * (Hull.unit(i) + Vector3.ONE * 0.5)))
+	return [b, d[0], d[1] - d[0], d[2] - d[0], d[4] - d[0], d[3] - d[1] - d[2] + d[0], d[5] - d[1] - d[4] + d[0], d[6] - d[2] - d[4] + d[0], d[7] - d[3] - d[5] - d[6] + d[1] + d[2] + d[4] - d[0]]
+
+## Сдвиг точки детали. За пределами границ сдвиг как у ближайшей грани: ствол едет вместе со лбом башни.
+static func nudge(w: Array, v: Vector3) -> Vector3:
+	var u: Vector3 = ((v - w[0].position) / w[0].size).clampf(0.0, 1.0)
+	return w[1] + w[2] * u.x + w[3] * u.y + w[4] * u.z + w[5] * (u.x * u.y) + w[6] * (u.x * u.z) + w[7] * (u.y * u.z) + w[8] * (u.x * u.y * u.z)
+
+## Гнёт все меши детали по её восьми углам. Колёса и лопасти остаются круглыми: они крутятся.
+static func _warp(r: Node3D, id: String, s: float, g: Dictionary, fine := true) -> void:
+	var w := warp_of(id, s, g)
+	var list := []
+	var walk := func(n: Node3D, x: Transform3D, me: Callable) -> void:
+		for q in n.get_children():
+			if not q is Node3D or q.name == "wheel" or q.name == "module": continue
+			var y: Transform3D = x * q.transform
+			list.append([q, y])
+			if q.name != "spin": me.call(q, y, me)
+	walk.call(r, Transform3D.IDENTITY, walk)
+	var at := {r: Transform3D.IDENTITY}
+	for e in list:
+		var n: Node3D = e[0]
+		var x: Transform3D = e[1]
+		if n.name in ["pitch", "spin", "light", "flame"] or n.has_meta("rest"):
+			var px: Transform3D = at[n.get_parent()]
+			n.position = px.affine_inverse() * (x.origin + nudge(w, x.origin))
+		at[n] = at[n.get_parent()] * n.transform
+		if n is MeshInstance3D and n.mesh and n.name != "spin" and n.name != "flame":
+			var inv: Transform3D = at[n].affine_inverse()
+			var am := ArrayMesh.new()
+			for i in n.mesh.get_surface_count():
+				var a: Array = n.mesh.surface_get_arrays(i)
+				var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+				var ns: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+				for j in vs.size():
+					var v: Vector3 = x * vs[j]
+					var o := nudge(w, v)
+					if fine:
+						var J := Basis(Vector3.RIGHT + (nudge(w, v + Vector3(0.01, 0, 0)) - o) * 100.0, Vector3.UP + (nudge(w, v + Vector3(0, 0.01, 0)) - o) * 100.0, Vector3.BACK + (nudge(w, v + Vector3(0, 0, 0.01)) - o) * 100.0)
+						if J.determinant() > 0.02: ns[j] = (inv.basis * (J.inverse().transposed() * (x.basis * ns[j]))).normalized()
+					vs[j] = inv * (v + o)
+				a[Mesh.ARRAY_VERTEX] = vs
+				a[Mesh.ARRAY_NORMAL] = ns
+				var b := []
+				b.resize(Mesh.ARRAY_MAX)
+				for q in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_INDEX]: b[q] = a[q]
+				am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, b)
+				am.surface_set_material(i, n.mesh.surface_get_material(i))
+			var keep := []
+			for i in n.get_surface_override_material_count(): keep.append(n.get_surface_override_material(i))
+			n.mesh = am
+			for i in keep.size(): n.set_surface_override_material(i, keep[i])
+
+## Площадь крыла сверху (киля — сбоку) с учётом лепки, доля от исходной.
+static func plan(id: String, s: float, g: Dictionary) -> float:
+	if not warped(id, g): return 1.0
+	var f := func(p: Array) -> float:
+		var ax := 0 if id == "fin" else 1
+		var a := 0.0
+		for q in ([[0, 2, 6, 4], [1, 3, 7, 5]] if id == "fin" else [[0, 1, 5, 4], [2, 3, 7, 6]]):
+			a += absf((p[q[2]] - p[q[0]]).cross(p[q[3]] - p[q[1]])[ax]) * 0.25
+		return a
+	var b := _box0(id, s, g)
+	var o := []
+	for i in 8: o.append(b.position + b.size * (Hull.unit(i) + Vector3.ONE * 0.5))
+	return clampf(f.call(Array(cage(id, s, g))) / maxf(f.call(o), 0.01), 0.1, 5.0)
+
+## Площадь несущей поверхности, м².
+static func lift_area(id: String, s: float, g: Dictionary) -> float:
+	return val(id, g, "sp") * val(id, g, "ch") * (1.0 - (val(id, g, "tap") / 200.0 if id == "wing" else (val(id, g, "tap") - 25.0) / 230.0)) * plan(id, s, g)
+
 ## Положение узла детали в машине.
 static func place(c: Vector3i, rot: int, id: String, g: Dictionary) -> Transform3D:
 	return Transform3D(basis_of(rot, id, g), Vector3(c) + basis_of(rot) * offset(id, c, g))
 
 ## Границы детали относительно её центра.
-static func box(id: String, g: Dictionary) -> AABB:
+static func box(id: String, g: Dictionary, s := 1.0) -> AABB:
 	if id in HULL:
 		var p := corners(id, g)
 		var b := AABB(p[0], Vector3.ZERO)
 		for q in p: b = b.expand(q)
 		return b
-	var z := size(id, g)
+	if warped(id, g):
+		var o := center(id, Vector3i(int(s), 0, 0), g)
+		var p := cage(id, s, g)
+		var b := AABB(p[0] - o, Vector3.ZERO)
+		for q in p: b = b.expand(q - o)
+		return b
+	var z := _size0(id, g)
 	return AABB(-z * 0.5, z)
 
 static func mod_amount(g: Dictionary) -> float:
@@ -198,12 +360,22 @@ static func volume(id: String, g: Dictionary) -> float:
 		return Hull.vol(corners(id, g)) * {"wedge": 1.0, "nose": 0.92}.get(id, v)
 	if id in SIZED:
 		v *= val(id, g, "sx") * val(id, g, "sy") * val(id, g, "sz")
+	if warped(id, g): v *= _ratio(id, g, true)
 	return v
+
+## Во сколько раз лепка изменила объём или поверхность детали.
+static func _ratio(id: String, g: Dictionary, vol := false) -> float:
+	var h := g.duplicate()
+	for k in ["cor", "kx", "ky", "kz"]: h.erase(k)
+	var a := cage(id, 1.0, g)
+	var b := cage(id, 1.0, h)
+	return clampf(absf(Hull.vol(a)) / maxf(Hull.vol(b), 0.001) if vol else Hull.area(a) / maxf(Hull.area(b), 0.001), 0.05, 20.0)
 
 ## Масса самой детали без модуля.
 static func mass(id: String, g: Dictionary) -> float:
 	var m: float = T[id].mass
 	var scl := 1.0
+	if warped(id, g) and not id in ["turret", "auto", "bomb", "prop", "jet", "rotor", "wheel", "wheel_s", "track"]: scl = _ratio(id, g)
 	if id in ["diesel", "motor"]:
 		scl = 1.0
 	elif id in HULL: # броня весит по площади настоящей поверхности
@@ -212,7 +384,7 @@ static func mass(id: String, g: Dictionary) -> float:
 		var a := val(id, g, "sx")
 		var b := val(id, g, "sy")
 		var c := val(id, g, "sz")
-		scl = (a * b + b * c + a * c) / 3.0
+		scl *= (a * b + b * c + a * c) / 3.0
 	match id:
 		"armor", "wedge": m = 80.0 + val(id, g, "arm") * 1.5 * [7.85, 2.8, 4.6][int(val(id, g, "met"))]
 		"cockpit": m = 150.0 + val(id, g, "arm") * 6.7
@@ -229,7 +401,7 @@ static func mass(id: String, g: Dictionary) -> float:
 		"prop": m = 90.0 + 0.55 * val(id, g, "pw") + 7.0 * val(id, g, "dia") * val(id, g, "bl")
 		"jet": m = 180.0 + 23.0 * val(id, g, "thr") * (1.15 if val(id, g, "ab") > 0 else 1.0)
 		"wing": m = 26.7 * val(id, g, "sp") * val(id, g, "ch") * (1.0 - val(id, g, "tap") / 200.0) * (0.6 + 0.4 * val(id, g, "thk") / 12.0)
-		"stab", "fin": m = 22.5 * val(id, g, "sp")
+		"stab", "fin": m = 22.5 * val(id, g, "sp") * val(id, g, "ch") * (0.6 + 0.4 * val(id, g, "thk") / 9.0)
 		"rotor": m = 150.0 + 0.23 * val(id, g, "pw") + 8.0 * val(id, g, "rad") * val(id, g, "bl") * val(id, g, "tw") / 0.8 * 1.0
 		"tail": m = 30.0 + 40.0 * val(id, g, "rad")
 		"turret":
@@ -245,7 +417,7 @@ static func mass(id: String, g: Dictionary) -> float:
 static func _tarea(id: String, g: Dictionary) -> float:
 	var w := val(id, g, "tw") / 100.0
 	var l := val(id, g, "tl") / 100.0
-	return (w * l + (w + l) * 0.5 * val(id, g, "th") / 100.0) * 0.5
+	return (w * l + (w + l) * 0.5 * val(id, g, "th") / 100.0) * 0.5 * (_ratio(id, g) if warped(id, g) else 1.0)
 
 ## Доля отдачи, которую гасит дульное устройство.
 static func brake(id: String, g: Dictionary) -> float:
@@ -444,15 +616,16 @@ static func center(id: String, c: Vector3i, g := {}) -> Vector3:
 			return Vector3(0, (sp - 1) * 0.5, sp * 0.5 * tan(deg_to_rad(val(id, g, "swp"))))
 	return Vector3.ZERO
 
-static func size(id: String, g := {}) -> Vector3:
-	if id in HULL:
-		return box(id, g).size
+static func size(id: String, g := {}, s := 1.0) -> Vector3:
+	return box(id, g, s).size
+
+static func _size0(id: String, g := {}) -> Vector3:
 	if id in SIZED:
 		return Vector3(0.98 * val(id, g, "sx"), 0.98 * val(id, g, "sy"), val(id, g, "sz")) * (0.3 if id == "lamp" else 1.0)
 	match id:
 		"wing": return Vector3(val(id, g, "sp"), 0.2, val(id, g, "ch") - 0.1)
-		"stab": return Vector3(val(id, g, "sp"), 0.14, 0.9)
-		"fin": return Vector3(0.14, val(id, g, "sp"), 0.9)
+		"stab": return Vector3(val(id, g, "sp"), 0.14, 0.9 * val(id, g, "ch"))
+		"fin": return Vector3(0.14, val(id, g, "sp"), 0.9 * val(id, g, "ch"))
 		"turret", "auto":
 			var q := val(id, g, "ts") * (1.0 if id == "turret" else 0.36)
 			return Vector3(2.6 * q * val(id, g, "tw") / 100.0, 0.95 * q * val(id, g, "th") / 100.0, 2.8 * q * val(id, g, "tl") / 100.0)
@@ -469,13 +642,18 @@ static func size(id: String, g := {}) -> Vector3:
 static func bomb_scale(g: Dictionary) -> float:
 	return clampf(pow(val("bomb", g, "kg") / 250.0, 0.333), 0.6, 2.0)
 
-static func shape(id: String, g := {}) -> Shape3D:
+static func shape(id: String, g := {}, s := 1.0) -> Shape3D:
 	var pts := PackedVector3Array()
 	if id in HULL:
 		var k := 1.0 - 0.13 * val(id, g, "rnd") / 100.0
 		for p in corners(id, g): pts.append(p * Vector3(k, k, 1.0))
 	elif id in ["turret", "auto"]: # наклон брони башни работает по-настоящему
-		for c in _cage(id, g): pts.append_array(c.p)
+		var w := warp_of(id, s, g)
+		for c in _cage(id, g):
+			for q in c.p: pts.append(q + nudge(w, q))
+	elif warped(id, g):
+		var o := center(id, Vector3i(int(s), 0, 0), g)
+		for q in cage(id, s, g): pts.append(q - o)
 	if not pts.is_empty():
 		var cv := ConvexPolygonShape3D.new()
 		cv.points = pts
@@ -621,12 +799,12 @@ static func _bevel(sz: Vector3) -> ArrayMesh:
 	return st.commit()
 
 ## Настоящее крыло: профиль с кривизной, сужение, стреловидность, поперечное V. Корень в x=0.
-static func _airfoil(key: String, sp: float, ch: float, tap: float, thk: float, cam: float, swp: float, dih: float, s: float) -> ArrayMesh:
-	var k := "%s%s" % [key, [sp, ch, tap, thk, cam, swp, dih, s]]
+static func _airfoil(key: String, sp: float, ch: float, tap: float, thk: float, cam: float, swp: float, dih: float, s: float, cut := 0.72) -> ArrayMesh:
+	var k := "%s%s" % [key, [sp, ch, tap, thk, cam, swp, dih, s, cut]]
 	if cache.has(k):
 		return cache[k]
 	var prof: Array[Vector2] = [] # (доля хорды, высота)
-	var xs := [0.0, 0.015, 0.06, 0.15, 0.3, 0.5, 0.72]
+	var xs := [0.0, 0.015, 0.06, 0.15, 0.3, 0.5, cut]
 	for i in xs.size():
 		prof.append(Vector2(xs[i], 1.0))
 	var ring := func(x: float) -> Array:
@@ -723,6 +901,27 @@ static func _paint(mi: MeshInstance3D, g: Dictionary, body: Dictionary, c: Vecto
 	for i in mi.mesh.get_surface_count():
 		if mi.mesh.surface_get_material(i) == mat("paint"):
 			mi.set_surface_override_material(i, paint_mat(g, body, c, int(val(id, g, "pan")) if id in HULL and mi.name == "m" else 0))
+		else:
+			var t := tint(mi.get_active_material(i), g, body, mi.mesh.surface_get_material(i))
+			if t: mi.set_surface_override_material(i, t)
+
+## Перекрашенный материал узла или null, если цвет не меняли.
+static func tint(m: Material, g: Dictionary, body: Dictionary, base: Material) -> Material:
+	for k in SLOTS:
+		if base != mat(k): continue
+		var h = g.get("k_" + k, body.get("k_" + k))
+		if h == null: return null
+		var key := "%s%s%s" % [k, h, m.get_instance_id()]
+		if not tints.has(key):
+			if tints.size() > 400: tints.clear()
+			var q: StandardMaterial3D = m.duplicate()
+			var a := q.albedo_color.a
+			q.albedo_color = Color(str(h))
+			q.albedo_color.a = a
+			tints[key] = q
+		return tints[key]
+	return null
+static var tints := {}
 
 ## Площадка на грани блока: середина, наклон и размер.
 static func _pad(id: String, g: Dictionary, f: int) -> Array:
@@ -747,18 +946,20 @@ const X90 := Vector3(90, 0, 0)
 const Z90 := Vector3(0, 0, 90)
 
 ## Узел детали. Подвижные части — дети с именами wheel / yaw / yaw/pitch / spin.
-static func visual(id: String, c: Vector3i, g := {}, body := {}) -> Node3D:
+static func visual(id: String, c: Vector3i, g := {}, body := {}, fine := true) -> Node3D:
 	var r := _visual(id, c, g)
 	if id in SIZED and not id in HULL:
 		var z := Vector3(val(id, g, "sx"), val(id, g, "sy"), val(id, g, "sz"))
 		for n in r.get_children():
 			n.position *= z
 			n.scale = z
+	if warped(id, g): _warp(r, id, float(side(c)), g, fine)
 	for m in r.find_children("*", "MeshInstance3D", true, false):
 		_paint(m, g, body, c, id)
+	if r.has_node("wheel"): r.get_node("wheel").set_meta("body", body)
 	if id in HOLLOW and MODS.has(g.get("mod", "")):
-		var mm := _mi(_mesh("mod" + g.mod, _module(g.mod)), r, "module", box(id, g).get_center())
-		mm.scale = (box(id, g).size * 0.62).max(Vector3.ONE * 0.1)
+		var mm := _mi(_mesh("mod" + g.mod, _module(g.mod)), r, "module", box(id, g).get_center() + mod_shift(g))
+		mm.scale = (box(id, g).size * 0.62 * clampf(float(g.get("ms", 100)) / 100.0, 0.3, 1.5)).max(Vector3.ONE * 0.1)
 		var mt := StandardMaterial3D.new()
 		mt.albedo_color = MODS[g.mod][7]
 		mt.emission_enabled = true
@@ -766,6 +967,10 @@ static func visual(id: String, c: Vector3i, g := {}, body := {}) -> Node3D:
 		mm.material_override = mt
 		mm.visible = false
 	return r
+
+## Место модуля внутри блока.
+static func mod_shift(g: Dictionary) -> Vector3:
+	return Vector3(float(g.get("mx", 0)), float(g.get("my", 0)), float(g.get("mz", 0))).clampf(-0.5, 0.5)
 
 ## Вид модулей на рентгене.
 static func _module(m: String) -> Array:
@@ -796,8 +1001,11 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			var pw: float = pd[1]
 			if id == "cockpit" and val(id, g, "cab") < 2.0:
 				var it := [["lathe", [Vector2(-0.05, 0.34), Vector2(0.03, 0.34), Vector2(0.07, 0.3), Vector2(0.07, 0.0)], Vector3.ZERO, "paint", X90], ["cyl", Vector3(0.05, 0.05, 0.05), Vector3(0.18, 0.09, 0), "metal"]]
-				for a in 5: it.append(["box", Vector3(0.14, 0.09, 0.07), Vector3(sin(a * 0.6 - 1.2) * 0.42, 0.05, -cos(a * 0.6 - 1.2) * 0.42), "glass", Vector3(0, -rad_to_deg(a * 0.6 - 1.2), 0)])
-				var n := _mi(_mesh("hatch", it), r, "top")
+				var pn := int(val(id, g, "htp"))
+				for i in pn:
+					var a := (i - (pn - 1) * 0.5) * 0.6
+					it.append(["box", Vector3(0.14, 0.09, 0.07), Vector3(sin(a) * 0.42, 0.05, -cos(a) * 0.42), "glass", Vector3(0, -rad_to_deg(a), 0)])
+				var n := _mi(_mesh("hatch%d" % pn, it), r, "top")
 				if val(id, g, "cab") == 1.0:
 					n.mesh = _mesh("canopy%.0f" % val(id, g, "tint"), [["ball", Vector3(0.78, 0.95, 1.5), Vector3.ZERO, "glass"], ["mesh", _hoop(), Vector3(0, 0, -0.28), "paint"], ["mesh", _hoop(), Vector3(0, 0, 0.3), "paint"], ["box", Vector3(0.05, 0.03, 1.2), Vector3(0, 0.46, 0), "paint"]])
 					var gm: StandardMaterial3D = mat("glass").duplicate()
@@ -807,6 +1015,7 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 					for i in n.mesh.get_surface_count():
 						if n.mesh.surface_get_material(i) == mat("glass"): n.set_surface_override_material(i, gm)
 				n.transform = pd[0]
+				if val(id, g, "cab") == 0.0: n.transform.basis *= val(id, g, "hts") / 100.0
 				if val(id, g, "cab") == 1.0: n.transform.basis = n.transform.basis.scaled_local(Vector3(pw, val(id, g, "cnh") / 100.0, val(id, g, "cnl") / 100.0))
 			if id in ["diesel", "motor"]:
 				if val(id, g, "grl") > 0.0:
@@ -816,8 +1025,10 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 				var ex := int(val(id, g, "exh"))
 				if ex > 0:
 					var it := []
-					for i in ex: it.append(["lathe", [Vector2(-0.05, 0.06), Vector2(0.22, 0.06), Vector2(0.24, 0.05), Vector2(0.1, 0.045), Vector2(0.1, 0.0)], Vector3((i - (ex - 1) * 0.5) * 0.24, 0, -0.25), "dark", X90, 14])
-					_mi(_mesh("exh%d" % ex, it), r, "back").transform = _pad(id, g, 5)[0]
+					var xl := 0.24 * val(id, g, "exl") / 100.0
+					var xr := 0.06 * val(id, g, "exd") / 100.0
+					for i in ex: it.append(["lathe", [Vector2(-0.05, xr), Vector2(xl - 0.02, xr), Vector2(xl, xr * 0.85), Vector2(xl * 0.4, xr * 0.75), Vector2(xl * 0.4, 0.0)], Vector3((i - (ex - 1) * 0.5) * 0.24, 0, -0.25), "dark", X90 + Vector3(val(id, g, "exa"), 0, 0), 14])
+					_mi(_mesh("exh%s" % [[ex, xl, xr, val(id, g, "exa")]], it), r, "back").transform = _pad(id, g, 5)[0]
 		"frame":
 			var it := []
 			var t := 0.04 * val(id, g, "thk") / 100.0
@@ -825,15 +1036,18 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 				for b in [-0.46, 0.46]:
 					for rt in [Z90, Vector3.ZERO, X90]:
 						it.append(["cyl", Vector3(t, 0.96, t), {Z90: Vector3(0, a, b), Vector3.ZERO: Vector3(a, 0, b), X90: Vector3(a, b, 0)}[rt], "paint", rt])
-					for q in [-0.46, 0.46]: it.append(["ball", Vector3.ONE * t * 3.0, Vector3(a, b, q), "metal"])
+					if val(id, g, "nds") > 0.0:
+						for q in [-0.46, 0.46]: it.append(["ball", Vector3.ONE * t * 3.0 * val(id, g, "nds") / 100.0, Vector3(a, b, q), "metal"])
 			if val(id, g, "crs") > 0.0:
 				for x in [-0.46, 0.46]:
 					it.append(["cyl", Vector3(t * 0.7, 1.28, t * 0.7), Vector3(x, 0, 0), "dark", Vector3(45, 0, 0)])
 				it.append(["cyl", Vector3(t * 0.7, 1.28, t * 0.7), Vector3(0, -0.46, 0), "dark", Vector3(90, 45, 0)])
-			_mi(_mesh("frame%.0f%.0f" % [t * 1000.0, val(id, g, "crs")], it), r, "m")
+			_mi(_mesh("frame%s" % [[t, val(id, g, "crs"), val(id, g, "nds")]], it), r, "m")
 		"track":
 			var w := val(id, g, "w")
-			var it := [["cyl", Vector3(0.06, 0.4, 0.06), Vector3(-0.3 * s, -0.2, 0.12), "metal", Vector3(40, 0, 0)], ["cyl", Vector3(0.09, 0.3, 0.09), Vector3(-0.35 * s, -0.05, 0), "dark", Z90], ["lathe", [Vector2(-w * 0.4, 0), Vector2(-w * 0.4, 0.09), Vector2(w * 0.4, 0.09), Vector2(w * 0.4, 0)], Vector3(0, 0.31, 0), "dark", Vector3(0, 90, 0), 14]]
+			var aw := val(id, g, "arw") / 100.0
+			var it := [["cyl", Vector3(0.06 * aw, 0.4, 0.06 * aw), Vector3(-0.3 * s, -0.2, 0.12), "metal", Vector3(40, 0, 0)], ["cyl", Vector3(0.09 * aw, 0.3, 0.09 * aw), Vector3(-0.35 * s, -0.05, 0), "dark", Z90]]
+			if val(id, g, "ret") > 0.0: it.append(["lathe", [Vector2(-w * 0.4, 0), Vector2(-w * 0.4, 0.09), Vector2(w * 0.4, 0.09), Vector2(w * 0.4, 0)], Vector3(0, 0.31, 0), "dark", Vector3(0, 90, 0), 14])
 			if val(id, g, "fnd") > 0.0:
 				it.append(["box", Vector3(0.95, 0.035, 1), Vector3(0, 0.5, 0), "paint"])
 				it.append(["box", Vector3(0.03, 0.09, 1), Vector3(0.47 * s, 0.46, 0), "paint"])
@@ -843,19 +1057,27 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 				if val(id, g, "skt") > 1.0:
 					it.append(["box", Vector3(0.03, 0.18, 0.55), Vector3(0.48 * s, 0.45 - sk, 0), "paint"])
 					for q in [-0.3, 0.3]: it.append(["cyl", Vector3(0.03, 0.04, 0.03), Vector3(0.5 * s, 0.4, q), "metal", Z90])
-			_mi(_mesh("trk%s" % [[s, w, val(id, g, "fnd"), val(id, g, "skt"), sk]], it), r, "m")
+			_mi(_mesh("trk%s" % [[s, w, aw, val(id, g, "ret"), val(id, g, "fnd"), val(id, g, "skt"), sk]], it), r, "m")
 			var wr := val(id, g, "r")
-			var wm := _mi(_mesh("rw%s" % [[w, wr, val(id, g, "rim"), val(id, g, "spk")]], _wheel(wr, w * 0.82, val(id, g, "rim") / 100.0 + 0.2, int(val(id, g, "spk")), 0, true)), r, "wheel", Vector3(0, -0.42, 0))
+			var wm := _mi(_mesh("rw%s" % [[w, wr, val(id, g, "hbs"), val(id, g, "nut"), val(id, g, "rim"), val(id, g, "spk")]], _wheel(wr, w * 0.82, val(id, g, "rim") / 100.0 + 0.2, int(val(id, g, "spk")), 0, true, g, id)), r, "wheel", Vector3(0, -0.42, 0))
 			wm.set_meta("r", wr + 0.03)
 			wm.set_meta("w", w)
 			wm.set_meta("g", g)
 		"wheel", "wheel_s":
-			_mi(_mesh("axle", [["cyl", Vector3(0.07, 0.9, 0.07), Vector3(0, -0.1, 0), "dark", Z90], ["cyl", Vector3(0.06, 0.5, 0.06), Vector3(-0.3 * s, 0.15, 0), "metal"], ["cyl", Vector3(0.1, 0.3, 0.1), Vector3(-0.3 * s, 0.2, 0), "red"]] if s > 0 else [["cyl", Vector3(0.07, 0.9, 0.07), Vector3(0, -0.1, 0), "dark", Z90]]), r, "m")
-			_mi(_mesh("ty%s" % [[val(id, g, "r"), val(id, g, "w"), val(id, g, "rim"), val(id, g, "spk"), val(id, g, "tyre")]], _wheel(val(id, g, "r"), val(id, g, "w"), val(id, g, "rim") / 100.0, int(val(id, g, "spk")), int(val(id, g, "tyre")), false)), r, "wheel", Vector3(0, -0.3, 0))
+			var ax := val(id, g, "axl") / 100.0
+			var sg := val(id, g, "spr") / 100.0
+			var it := [["cyl", Vector3(0.07 * ax, 0.9, 0.07 * ax), Vector3(0, -0.1, 0), "dark", Z90]]
+			if sg > 0.0:
+				it.append(["cyl", Vector3(0.05 * sg, 0.6, 0.05 * sg), Vector3(-0.3 * s, 0.15, 0), "metal"])
+				for i in 6: it.append(["lathe", [Vector2(-0.018, 0.075 * sg), Vector2(0, 0.1 * sg), Vector2(0.018, 0.075 * sg), Vector2(-0.018, 0.075 * sg)], Vector3(-0.3 * s, 0.06 + i * 0.055, 0), "red", X90 + Vector3(0, 0, 6), 14])
+			_mi(_mesh("axle%s" % [[s, ax, sg]], it), r, "m")
+			_mi(_mesh("ty%s" % [[val(id, g, "prf"), val(id, g, "hbs"), val(id, g, "nut"), val(id, g, "r"), val(id, g, "w"), val(id, g, "rim"), val(id, g, "spk"), val(id, g, "tyre")]], _wheel(val(id, g, "r"), val(id, g, "w"), val(id, g, "rim") / 100.0, int(val(id, g, "spk")), int(val(id, g, "tyre")), false, g, id)), r, "wheel", Vector3(0, -0.3, 0)).rotation.z = deg_to_rad(val(id, g, "cmb")) * s
 		"gear":
 			var q := 0.055 * val(id, g, "std") / 100.0
-			_mi(_mesh("gear%.3f" % q, [["cyl", Vector3(q * 1.3, 0.5, q * 1.3), Vector3(0, 0.25, 0), "paint"], ["cyl", Vector3(q, 0.6, q), Vector3(0, -0.15, 0), "metal"], ["cyl", Vector3(q * 0.6, 0.5, q * 0.6), Vector3(0, 0.1, 0.16), "dark", Vector3(35, 0, 0)]]), r, "m")
-			_mi(_mesh("gw%s" % [[val(id, g, "r"), val(id, g, "w"), val(id, g, "rim"), val(id, g, "spk")]], _wheel(val(id, g, "r"), val(id, g, "w"), val(id, g, "rim") / 100.0, int(val(id, g, "spk")), 1, false)), r, "wheel", Vector3(0, -0.5, 0))
+			var it := [["cyl", Vector3(q * 1.3, 0.5, q * 1.3), Vector3(0, 0.25, 0), "paint"], ["cyl", Vector3(q, 0.6, q), Vector3(0, -0.15, 0), "metal"], ["cyl", Vector3(q * 0.6, 0.5, q * 0.6), Vector3(0, 0.1, 0.16), "dark", Vector3(35, 0, 0)]]
+			if val(id, g, "dor") > 0.0: it.append(["box", Vector3(0.025, 0.6, 0.42), Vector3((val(id, g, "w") * 0.5 + 0.06) * s, 0.0, 0), "paint", Vector3(0, 0, 6.0 * s)])
+			_mi(_mesh("gear%s" % [[q, s, val(id, g, "dor"), val(id, g, "w")]], it), r, "m")
+			_mi(_mesh("gw%s" % [[val(id, g, "prf"), val(id, g, "hbs"), val(id, g, "nut"), val(id, g, "r"), val(id, g, "w"), val(id, g, "rim"), val(id, g, "spk")]], _wheel(val(id, g, "r"), val(id, g, "w"), val(id, g, "rim") / 100.0, int(val(id, g, "spk")), 1, false, g, id)), r, "wheel", Vector3(0, -0.5, 0)).rotation.z = deg_to_rad(val(id, g, "cmb")) * s
 		"screw":
 			var d := val(id, g, "dia") * 0.5
 			var it := [["lathe", [Vector2(-0.35, 0.05), Vector2(-0.2, 0.12), Vector2(0.15, 0.13), Vector2(0.4, 0.05), Vector2(0.45, 0)], Vector3(0, -0.2, 0), "metal"], ["mesh", Hull.blade(0.7, 0.35, 0, 0, 0.8), Vector3(0, -0.15, -0.2), "dark", Vector3(0, 90, 90)]]
@@ -865,7 +1087,10 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			_mi(_blades(id, g, d, 0.32 * d / 0.36), r, "spin", Vector3(0, -0.2, 0.38))
 		"prop":
 			var k := 0.48 * val(id, g, "cwl") / 100.0
-			_mi(_mesh("prop%.2f" % k, [["lathe", [Vector2(-0.5, 0.47), Vector2(-0.2, lerpf(0.47, k, 0.7)), Vector2(0.2, k), Vector2(0.4, k * 0.95), Vector2(0.48, k * 0.8), Vector2(0.47, k * 0.62), Vector2(0.3, k * 0.6), Vector2(0.3, 0)], Vector3.ZERO, "paint"], ["cyl", Vector3(k * 0.6, 0.02, k * 0.6), Vector3(0, 0, -0.32), "dark", X90], ["lathe", [Vector2(-0.3, 0.05), Vector2(-0.1, 0.06), Vector2(0.0, 0.045), Vector2(-0.05, 0)], Vector3(k, -0.15, 0.1), "dark", Vector3(0, 160, 0), 12], ["lathe", [Vector2(-0.3, 0.05), Vector2(-0.1, 0.06), Vector2(0.0, 0.045), Vector2(-0.05, 0)], Vector3(-k, -0.15, 0.1), "dark", Vector3(0, 200, 0), 12]]), r, "m")
+			var it := [["lathe", [Vector2(-0.5, 0.47), Vector2(-0.2, lerpf(0.47, k, 0.7)), Vector2(0.2, k), Vector2(0.4, k * 0.95), Vector2(0.48, k * 0.8), Vector2(0.47, k * 0.62), Vector2(0.3, k * 0.6), Vector2(0.3, 0)], Vector3.ZERO, "paint"], ["cyl", Vector3(k * 0.6, 0.02, k * 0.6), Vector3(0, 0, -0.32), "dark", X90], ["lathe", [Vector2(-0.3, 0.05), Vector2(-0.1, 0.06), Vector2(0.0, 0.045), Vector2(-0.05, 0)], Vector3(k, -0.15, 0.1), "dark", Vector3(0, 160, 0), 12], ["lathe", [Vector2(-0.3, 0.05), Vector2(-0.1, 0.06), Vector2(0.0, 0.045), Vector2(-0.05, 0)], Vector3(-k, -0.15, 0.1), "dark", Vector3(0, 200, 0), 12]]
+			var ol := int(val(id, g, "oil"))
+			if ol > 0: it.append(["lathe", [Vector2(-0.35, 0.05), Vector2(0.0, k * 0.36), Vector2(0.3, k * 0.4), Vector2(0.36, k * 0.34), Vector2(0.25, k * 0.28), Vector2(0.25, 0)], Vector3(0, k * (-0.85 if ol == 1 else 0.85), 0), "paint"])
+			_mi(_mesh("prop%s" % [[k, ol]], it), r, "m")
 			var sp := 0.42 * val(id, g, "spn") / 100.0
 			var b := _mi(_blades(id, g, val(id, g, "dia") * 0.5, 0.22), r, "spin", Vector3(0, 0, -0.55))
 			_mi(_mesh("spn%.2f" % sp, [["lathe", [Vector2(-0.1, 0.2), Vector2(0.05, 0.21), Vector2(sp * 0.4, 0.18), Vector2(sp * 0.75, 0.1), Vector2(sp * 0.95, 0.03), Vector2(sp, 0)], Vector3.ZERO, "red"]]), b, "cone")
@@ -873,14 +1098,23 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			var k := 0.47 * val(id, g, "dj") / 100.0
 			var l := val(id, g, "lj") / 100.0
 			var np := k * val(id, g, "npt") / 100.0
-			_mi(_mesh("jet%s" % [[k, l, np]], [["lathe", [Vector2(-0.62 * l, k * 0.9), Vector2(-0.3 * l, k), Vector2(0.2 * l, k), Vector2(0.42 * l, k * 0.94), Vector2(0.5 * l, k * 0.84), Vector2(0.47 * l, k * 0.76), Vector2(0.2 * l, k * 0.74)], Vector3.ZERO, "paint"], ["cyl", Vector3(k * 0.76, 0.03, k * 0.76), Vector3(0, 0, -0.25 * l), "dark", X90], ["lathe", [Vector2(0, 0.12), Vector2(0.12, 0.08), Vector2(0.2, 0)], Vector3(0, 0, -0.25 * l), "metal"], ["lathe", [Vector2(-0.88 * l, np), Vector2(-0.6 * l, k * 0.9)], Vector3.ZERO, "dark"], ["lathe", [Vector2(-0.55 * l, k * 0.7), Vector2(-0.88 * l, np * 0.95)], Vector3.ZERO, "metal"], ["cyl", Vector3(k * 0.7, 0.02, k * 0.7), Vector3(0, 0, 0.56 * l), "dark", X90]]), r, "m")
+			var iq := val(id, g, "inl") / 100.0
+			var cn := val(id, g, "cne") / 100.0 + 0.01
+			_mi(_mesh("jet%s" % [[k, l, np, val(id, g, "inl"), val(id, g, "cne")]], [["lathe", [Vector2(-0.62 * l, k * 0.9), Vector2(-0.3 * l, k), Vector2(0.2 * l, k), Vector2(0.42 * l, k * 0.94 * iq), Vector2(0.5 * l, k * 0.84 * iq), Vector2(0.47 * l, k * 0.76 * iq), Vector2(0.2 * l, k * 0.74)], Vector3.ZERO, "paint"], ["cyl", Vector3(k * 0.76, 0.03, k * 0.76), Vector3(0, 0, -0.25 * l), "dark", X90], ["lathe", [Vector2(0, 0.12), Vector2(0.12 * cn, 0.08), Vector2(0.2 * cn, 0)], Vector3(0, 0, -0.25 * l), "metal"], ["lathe", [Vector2(-0.88 * l, np), Vector2(-0.6 * l, k * 0.9)], Vector3.ZERO, "dark"], ["lathe", [Vector2(-0.55 * l, k * 0.7), Vector2(-0.88 * l, np * 0.95)], Vector3.ZERO, "metal"], ["cyl", Vector3(k * 0.7, 0.02, k * 0.7), Vector3(0, 0, 0.56 * l), "dark", X90]]), r, "m")
 			_mi(_mesh("flame%.2f" % np, [["lathe", [Vector2(-1.4, 0), Vector2(-0.6, np * 0.55), Vector2(0, np * 0.85), Vector2(0, 0)], Vector3.ZERO, "glow"]]), r, "flame", Vector3(0, 0, 0.8 * l)).visible = false
 		"lamp":
-			_mi(_mesh(id, [["cyl", Vector3(0.14, 0.16, 0.11), Vector3.ZERO, "paint", Vector3(-90, 0, 0)], ["cyl", Vector3(0.12, 0.02, 0.12), Vector3(0, 0, -0.085), "glass", X90], ["box", Vector3(0.05, 0.4, 0.05), Vector3(0, -0.25, 0.03), "dark"]]), r, "m")
+			var it := []
+			match int(val(id, g, "lfm")):
+				0: it = [["cyl", Vector3(0.14, 0.16, 0.11), Vector3.ZERO, "paint", Vector3(-90, 0, 0)], ["cyl", Vector3(0.12, 0.02, 0.12), Vector3(0, 0, -0.085), "glass", X90]]
+				1: it = [["box", Vector3(0.28, 0.22, 0.16), Vector3.ZERO, "paint"], ["box", Vector3(0.24, 0.18, 0.02), Vector3(0, 0, -0.085), "glass"]]
+				2: it = [["lathe", [Vector2(-0.2, 0), Vector2(-0.18, 0.1), Vector2(-0.05, 0.17), Vector2(0.09, 0.19), Vector2(0.09, 0.165), Vector2(0.0, 0.15)], Vector3.ZERO, "paint"], ["cyl", Vector3(0.165, 0.02, 0.165), Vector3(0, 0, -0.07), "glass", X90], ["box", Vector3(0.33, 0.015, 0.015), Vector3(0, 0, -0.09), "metal"], ["box", Vector3(0.015, 0.33, 0.015), Vector3(0, 0, -0.09), "metal"]]
+			if val(id, g, "lst") > 0.0: it.append(["box", Vector3(0.05, 0.4, 0.05), Vector3(0, -0.25, 0.03), "dark"])
+			_mi(_mesh("lamp%s" % [[val(id, g, "lfm"), val(id, g, "lst")]], it), r, "m")
 			var l := SpotLight3D.new()
 			l.name = "light"
 			l.light_energy = val(id, g, "lum")
-			l.spot_range = 90.0
+			l.spot_range = val(id, g, "rng")
+			l.light_color = Color(str(g.get("lc", "fff2d8")))
 			l.spot_angle = val(id, g, "ang")
 			l.position.z = -0.2
 			l.visible = false
@@ -905,8 +1139,9 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			_mi(_mesh("tube%s" % [[pts, n]], [["lathe", pts, Vector3.ZERO, "paint", Vector3.ZERO, n]]), r, "m")
 		"wing", "stab", "fin":
 			var sp := val(id, g, "sp")
-			var ch := val(id, g, "ch") if id == "wing" else 1.0
+			var ch := val(id, g, "ch")
 			var tap := val(id, g, "tap") / 100.0
+			var aw := val(id, g, "ailw") / 100.0
 			var h := Node3D.new() # крыло повёрнуто на угол установки вокруг четверти хорды
 			h.name = "h"
 			r.add_child(h)
@@ -920,14 +1155,17 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 				h.rotation.x = deg_to_rad(val(id, g, "inc"))
 			var swp := deg_to_rad(val(id, g, "swp"))
 			var dih := deg_to_rad(val(id, g, "dih")) if id != "fin" else 0.0
-			_mi(_airfoil(id, sp, ch, tap, val(id, g, "thk") / 100.0 if id == "wing" else 0.09, val(id, g, "cam") / 100.0 if id == "wing" else 0.0, swp, dih, ss), h, "m")
+			_mi(_airfoil(id, sp, ch, tap, val(id, g, "thk") / 100.0, val(id, g, "cam") / 100.0 if id == "wing" else 0.0, swp, dih, ss, 1.01 - aw), h, "m")
+			if val(id, g, "wlt") > 0.0: # законцовка
+				var wl := _mi(_airfoil("wl", val(id, g, "wlt"), ch * (1.0 - tap) * 0.92, 0.45, 0.08, 0.0, 0.5, 0.0, 1.0, 0.97), h, "wl", Vector3(sp * ss, sp * tan(dih), ch * tap * 0.3 + sp * tan(swp)))
+				wl.rotation.z = deg_to_rad(90.0 - 12.0 * ss)
 			# рули: часть у конца — элерон, у корня — закрылок
 			var part := [["flap", 0.55, 0.95]] if id == "wing" else [["flap", 0.05, 0.92]]
 			if id == "wing": part.append(["fl2", 0.03, 0.5])
 			for q in part:
 				var x: float = sp * (q[1] + q[2]) * 0.5
 				var c2: float = ch * (1.0 - tap * (q[1] + q[2]) * 0.5)
-				var f := _mi(_mesh("ctl%.2f_%.2f" % [sp * (q[2] - q[1]), c2], [["mesh", _airfoil("ct", sp * (q[2] - q[1]), c2 * 0.29, 0.0, 0.14, 0.0, 0.0, 0.0, 1.0), Vector3(-sp * (q[2] - q[1]) * 0.5, 0, -0.01), "paint"]]), h, q[0], Vector3(x * ss, x * tan(dih) + (0.01 * c2 if id == "wing" else 0.0), (ch - c2) * 0.3 + x * tan(swp) + c2 * 0.725))
+				var f := _mi(_mesh("ctl%s" % [[sp * (q[2] - q[1]), c2, aw]], [["mesh", _airfoil("ct", sp * (q[2] - q[1]), c2 * aw, 0.0, 0.14, 0.0, 0.0, 0.0, 1.0), Vector3(-sp * (q[2] - q[1]) * 0.5, 0, -0.01), "paint"]]), h, q[0], Vector3(x * ss, x * tan(dih) + (0.01 * c2 if id == "wing" else 0.0), (ch - c2) * 0.3 + x * tan(swp) + c2 * (1.015 - aw)))
 				f.rotation.y = -ss * atan(tan(swp) - 0.42 * ch * tap / sp)
 				f.set_meta("rest", f.basis)
 		"rotor":
@@ -935,8 +1173,9 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			for i in 8:
 				var q := Hull.unit(i)
 				hb.p.append(Vector3(q.x * (0.95 if not i & 2 else 0.55), q.y * 0.62 - 0.2, q.z * (1.3 if not i & 2 else 0.7)))
-			_mi(_mesh(id, [["mesh", _surf(Hull.build([hb], 2).meshes[0]), Vector3.ZERO, "paint"], ["cyl", Vector3(0.08, 0.75, 0.12), Vector3(0, 0.35, 0), "metal"], ["lathe", [Vector2(-0.1, 0.16), Vector2(0.02, 0.16), Vector2(0.06, 0.1), Vector2(0.06, 0)], Vector3(0, 0.5, 0), "dark", X90], ["cyl", Vector3(0.11, 0.35, 0.15), Vector3(-0.3, -0.05, 0.45), "dark", Vector3(75, 0, 0)], ["cyl", Vector3(0.11, 0.35, 0.15), Vector3(0.3, -0.05, 0.45), "dark", Vector3(75, 0, 0)]]), r, "m")
-			var h := _mi(_blades(id, g, val(id, g, "rad"), val(id, g, "tw")), r, "spin", Vector3(0, 0.72, 0))
+			var ms := val(id, g, "mst") / 100.0
+			_mi(_mesh("rotor%.2f" % ms, [["mesh", _surf(Hull.build([hb], 2).meshes[0]), Vector3.ZERO, "paint"], ["cyl", Vector3(0.08, 0.75 * ms, 0.12), Vector3(0, 0.375 * ms - 0.025, 0), "metal"], ["lathe", [Vector2(-0.1, 0.16), Vector2(0.02, 0.16), Vector2(0.06, 0.1), Vector2(0.06, 0)], Vector3(0, 0.72 * ms - 0.22, 0), "dark", X90], ["cyl", Vector3(0.11, 0.35, 0.15), Vector3(-0.3, -0.05, 0.45), "dark", Vector3(75, 0, 0)], ["cyl", Vector3(0.11, 0.35, 0.15), Vector3(0.3, -0.05, 0.45), "dark", Vector3(75, 0, 0)]]), r, "m")
+			var h := _mi(_blades(id, g, val(id, g, "rad"), val(id, g, "tw")), r, "spin", Vector3(0, 0.72 * ms, 0))
 			h.rotation.x = PI / 2
 		"tail":
 			_mi(_mesh(id, [["ball", Vector3(0.36, 0.4, 1.0), Vector3.ZERO, "paint"], ["cyl", Vector3(0.05, 0.6, 0.05), Vector3(0.2, 0, 0), "metal", Z90]]), r, "m")
@@ -949,20 +1188,36 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			var q := val(id, g, "ts") * (1.0 if id == "turret" else 0.36)
 			var l := q * val(id, g, "tl") / 100.0
 			var w := 1.28 * q * val(id, g, "tw") / 100.0
-			var cage := _cage(id, g)
+			var cage: Array = _cage(id, g)
 			var top: float = cage[0].p[6].y
-			_mi(_mesh("ring%.2f" % w, [["cyl", Vector3(w * 0.92, 0.12, w * 0.95), Vector3(0, -0.45, 0), "dark"]]), r, "m")
+			var rg := w * val(id, g, "rng") / 100.0
+			_mi(_mesh("ring%.2f" % rg, [["cyl", Vector3(rg * 0.92, 0.12, rg * 0.95), Vector3(0, -0.45, 0), "dark"]]), r, "m")
 			var it := [["mesh", _surf(Hull.build(cage, 2).meshes[0]), Vector3.ZERO, "paint"]]
 			var cu := int(val(id, g, "cup"))
 			var cx := w * (1.0 - 0.75 * val(id, g, "slp") / 100.0) * 0.45
+			var cs := q * val(id, g, "cps") / 100.0
+			var co := Vector3(-cx + val(id, g, "cpx"), top, 0.25 * l + val(id, g, "cpz"))
 			if cu > 0:
-				it.append(["lathe", [Vector2(-0.1, 0.36 * q), Vector2(0.12 * q, 0.34 * q), Vector2(0.18 * q, 0.28 * q), Vector2(0.18 * q, 0)], Vector3(-cx, top - 0.02, 0.25 * l), "paint", X90])
-				for a in 6: it.append(["box", Vector3(0.16, 0.08, 0.06) * q, Vector3(-cx + sin(a * TAU / 6.0) * 0.34 * q, top + 0.07 * q, 0.25 * l + cos(a * TAU / 6.0) * 0.34 * q), "glass", Vector3(0, a * 60.0, 0)])
+				it.append(["lathe", [Vector2(-0.1, 0.36 * cs), Vector2(0.12 * cs, 0.34 * cs), Vector2(0.18 * cs, 0.28 * cs), Vector2(0.18 * cs, 0)], co - Vector3(0, 0.02, 0), "paint", X90])
+				for a in 6: it.append(["box", Vector3(0.16, 0.08, 0.06) * cs, co + Vector3(sin(a * TAU / 6.0) * 0.34, 0.07, cos(a * TAU / 6.0) * 0.34) * cs, "glass", Vector3(0, a * 60.0, 0)])
 				it.append(["lathe", [Vector2(-0.1, 0.27 * q), Vector2(0.05 * q, 0.27 * q), Vector2(0.07 * q, 0.22 * q), Vector2(0.07 * q, 0)], Vector3(cx, top - 0.02, 0.3 * l), "paint", X90])
 				it.append(["box", Vector3(0.24, 0.2, 0.26) * q, Vector3(cx, top + 0.08 * q, -0.15 * l), "dark"])
 				it.append(["box", Vector3(0.2, 0.14, 0.02) * q, Vector3(cx, top + 0.1 * q, -0.15 * l - 0.13 * q), "glass"])
-			if cu == 2: it.append(["cyl", Vector3(0.006, 1.6 * q + 0.3, 0.012), Vector3(-cx * 0.9, top + 0.8 * q, 0.72 * l), "dark"])
-			_mi(_mesh("tur%s" % [[id, q, l, w, val(id, g, "th"), val(id, g, "frn"), val(id, g, "fsl"), val(id, g, "slp"), val(id, g, "bus"), val(id, g, "rnd"), cu]], it), y, "m")
+			var an := (1.6 * q + 0.3) * val(id, g, "ant") / 100.0
+			if cu == 2: it.append(["cyl", Vector3(0.006, an, 0.012), Vector3(-cx * 0.9, top + an * 0.5 - 0.15, 0.72 * l), "dark"])
+			var sk := int(val(id, g, "smk"))
+			for i in sk: # гранатомёты веером по бортам
+				var sd := 1.0 if i % 2 == 0 else -1.0
+				it.append(["lathe", [Vector2(-0.12, 0.05), Vector2(0.14, 0.05), Vector2(0.14, 0.036), Vector2(0.05, 0.036), Vector2(0.05, 0)], Vector3(sd * w * 0.93, lerpf(-0.4, top, 0.6), -0.3 * l + (i / 2) * 0.13), "dark", Vector3(35, -sd * (25 + (i / 2) * 9), 0), 12])
+			if val(id, g, "bsk") > 0.0:
+				var bz: float = cage[-1].p[4].z
+				var by := lerpf(-0.4, top, 0.45)
+				for k in 3: it.append(["box", Vector3(w * 1.4, 0.025, 0.025), Vector3(0, by - 0.16 + k * 0.16, bz + 0.38), "dark"])
+				for x in 6: it.append(["box", Vector3(0.025, 0.34, 0.025), Vector3((x / 5.0 - 0.5) * w * 1.4, by, bz + 0.38), "dark"])
+				for sd in [-0.7, 0.7]:
+					for k in 2: it.append(["box", Vector3(0.025, 0.025, 0.42), Vector3(sd * w, by - 0.16 + k * 0.32, bz + 0.18), "dark"])
+				it.append(["box", Vector3(w * 1.1, 0.24, 0.26), Vector3(0, by - 0.02, bz + 0.2), "paint"])
+			_mi(_mesh("tur%s" % [[id, q, l, w, val(id, g, "th"), val(id, g, "frn"), val(id, g, "fsl"), val(id, g, "slp"), val(id, g, "bus"), val(id, g, "rnd"), cu, cs, co, an, sk, val(id, g, "bsk")]], it), y, "m")
 			var gd := gun(id, g)
 			var pz := pivot(id, g)
 			var ph := _mi(null, y, "pitch", pz)
@@ -982,7 +1237,11 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 				ph.mesh = _mesh("msk%s" % [[mw, mh, q, mk, bo]], mi)
 			_barrels(id, g, gd, ph, gd.tip - (1.3 if id == "turret" else 0.4))
 		"mg":
-			_mi(_mesh(id, [["lathe", [Vector2(-0.45, 0), Vector2(-0.45, 0.07), Vector2(-0.35, 0.1), Vector2(0.1, 0.11), Vector2(0.18, 0.06), Vector2(0.18, 0)], Vector3.ZERO, "dark"], ["box", Vector3(0.16, 0.18, 0.22), Vector3(-0.14, -0.05, 0.1), "paint"], ["mesh", Hull.blade(0.45, 0.4, 0, 0, 1.0), Vector3(0, -0.05, 0.15), "paint", Vector3(0, 0, -90 if s > 0 else -90)]]), r, "m")
+			var py := val(id, g, "pyl") / 100.0
+			var it := [["lathe", [Vector2(-0.45, 0), Vector2(-0.45, 0.07), Vector2(-0.35, 0.1), Vector2(0.1, 0.11), Vector2(0.18, 0.06), Vector2(0.18, 0)], Vector3.ZERO, "dark"]]
+			if val(id, g, "box") > 0.0: it.append(["box", Vector3(0.16, 0.18, 0.22), Vector3(-0.14, -0.05, 0.1), "paint"])
+			if py > 0.0: it.append(["mesh", Hull.blade(0.45 * py, 0.4, 0, 0, 1.0), Vector3(0, -0.05, 0.15), "paint", Vector3(0, 0, -90)])
+			_mi(_mesh("mg%s" % [[py, val(id, g, "box")]], it), r, "m")
 			var gd := gun(id, g)
 			_barrels(id, g, gd, r.get_node("m"), gd.tip)
 		"rockets":
@@ -990,28 +1249,33 @@ static func _visual(id: String, c: Vector3i, g: Dictionary) -> Node3D:
 			var k := 0.36 * val(id, g, "pdr") / 100.0
 			var l := 0.48 * val(id, g, "pdl") / 100.0
 			var tr := minf(k * 0.83 / sqrt(n), k * 0.33)
-			var it := [["lathe", [Vector2(-l, 0), Vector2(-l, k * 0.75), Vector2(-l * 0.7, k), Vector2(l * 0.8, k), Vector2(l, k * (0.88 if val(id, g, "pns") > 0.0 else 1.0)), Vector2(l, 0)], Vector3.ZERO, "paint"], ["mesh", Hull.blade(0.55, 0.5, 0, 0, 0.9), Vector3(0, 0, 0.05), "paint", Z90]]
+			var it := [["lathe", [Vector2(-l, 0), Vector2(-l, k * 0.75), Vector2(-l * 0.7, k), Vector2(l * 0.8, k), Vector2(l, k * (0.88 if val(id, g, "pns") > 0.0 else 1.0)), Vector2(l, 0)], Vector3.ZERO, "paint"]]
+			var py := val(id, g, "pyl") / 100.0
+			if py > 0.0: it.append(["mesh", Hull.blade(0.55 * py, 0.5, 0, 0, 0.9), Vector3(0, 0, 0.05), "paint", Z90])
 			for i in n: # трубы по спирали подсолнуха
 				var a := i * 2.39996
 				var d := k * 0.8 * sqrt((i + 0.5) / n) if n > 1 else 0.0
 				it.append(["lathe", [Vector2(-0.01, tr), Vector2(0.015, tr), Vector2(0.015, tr * 0.86), Vector2(0.002, tr * 0.8), Vector2(0.002, 0)], Vector3(cos(a) * d, sin(a) * d, -l), "dark", Vector3.ZERO, 12])
 				it.append(["ball", Vector3(tr, tr, tr * 2.0), Vector3(cos(a) * d, sin(a) * d, -l), "red"])
-			_mi(_mesh("rk%s" % [[n, k, l, val(id, g, "pns")]], it), r, "m")
+			_mi(_mesh("rk%s" % [[py, n, k, l, val(id, g, "pns")]], it), r, "m")
 		"bomb":
 			var l := 0.5 * val(id, g, "bln") / 100.0
-			var it := [["lathe", [Vector2(-l, 0.05), Vector2(-l * 0.5, 0.15), Vector2(-l * 0.1, 0.21), Vector2(l * 0.35, 0.2), Vector2(l * 0.75, 0.12), Vector2(l * 0.95, 0.04), Vector2(l, 0)], Vector3(0, -0.05, 0), "dark"], ["box", Vector3(0.08, 0.4, 0.3), Vector3(0, 0.3, 0), "paint"]]
+			var it := [["lathe", [Vector2(-l, 0.05), Vector2(-l * 0.5, 0.15), Vector2(-l * 0.1, 0.21), Vector2(l * 0.35, 0.2), Vector2(l * 0.75, 0.12), Vector2(l * 0.95, 0.04), Vector2(l, 0)], Vector3(0, -0.05, 0), "dark"]]
+			var py := val(id, g, "pyl") / 100.0
+			if py > 0.0: it.append(["box", Vector3(0.08, 0.4 * py, 0.3), Vector3(0, 0.1 + 0.2 * py, 0), "paint"])
 			var n := int(val(id, g, "fnn"))
 			for i in n: it.append(["mesh", Hull.blade(0.28, 0.3, 0, 0, 0.7), Vector3(0, -0.05, l * 0.82), "metal", Vector3(0, 0, 45.0 + 360.0 * i / n)])
-			_mi(_mesh("bomb%s" % [[l, n]], it), r, "m").scale = Vector3.ONE * bomb_scale(g)
+			_mi(_mesh("bomb%s" % [[l, n, py]], it), r, "m").scale = Vector3.ONE * bomb_scale(g)
 	return r
 
 static func _blades(id: String, g: Dictionary, radius: float, w: float) -> ArrayMesh:
 	var n := int(val(id, g, "bl"))
 	w *= val(id, g, "bw") / 100.0
 	var tw := val(id, g, "twst") * (0.35 if id in ["rotor", "tail"] else 1.0)
-	var key := "bl%s" % [[n, radius, w, tw, val(id, g, "btip")]]
+	var hs := val(id, g, "hbs") / 100.0
+	var key := "bl%s" % [[id, n, radius, w, tw, val(id, g, "btip"), hs]]
 	if cache.has(key): return cache[key]
-	var it := [["lathe", [Vector2(-0.09, 0), Vector2(-0.09, 0.1), Vector2(0.06, 0.1), Vector2(0.1, 0.05), Vector2(0.1, 0)], Vector3.ZERO, "metal"]]
+	var it := [["lathe", [Vector2(-0.09, 0), Vector2(-0.09, 0.1 * hs), Vector2(0.06, 0.1 * hs), Vector2(0.1, 0.05 * hs), Vector2(0.1, 0)], Vector3.ZERO, "metal"]]
 	var b := Hull.blade(radius, w, 8.0 + tw, 8.0, val(id, g, "btip") / 100.0)
 	for i in n: it.append(["mesh", b, Vector3.ZERO, "dark" if id != "screw" else "metal", Vector3(0, 0, 360.0 * i / n)])
 	return _mesh(key, it)
@@ -1024,22 +1288,24 @@ static func _hoop() -> ArrayMesh:
 	return st.commit()
 
 ## Колесо: покрышка с рисунком, обод, ступица и спицы. Ось — X.
-static func _wheel(r: float, w: float, rim: float, spokes: int, tread: int, track: bool) -> Array:
+static func _wheel(r: float, w: float, rim: float, spokes: int, tread: int, track: bool, g := {}, id := "wheel") -> Array:
 	var h := w * 0.5
 	var q := r * minf(rim, 0.88)
-	var sh := minf(r - q, h) * (0.12 if track else 0.45)
+	var sh := minf(minf(r - q, h) * (0.12 if track else 0.45 * val(id, g, "prf") / 100.0), h * 0.7)
+	var hs := minf(val(id, g, "hbs") / 100.0, 2.6)
 	var Y := Vector3(0, 90, 0)
 	var it := [["lathe", [Vector2(-h * 0.85, q), Vector2(-h, q + (r - q) * 0.35), Vector2(-h, r - sh), Vector2(-h + sh * 0.6, r - sh * 0.2), Vector2(-h + sh * 1.3, r), Vector2(h - sh * 1.3, r), Vector2(h - sh * 0.6, r - sh * 0.2), Vector2(h, r - sh), Vector2(h, q + (r - q) * 0.35), Vector2(h * 0.85, q)], Vector3.ZERO, "rubber", Y, 32],
 		["lathe", [Vector2(-h * 0.86, q * 0.86), Vector2(-h * 0.9, q * 1.02), Vector2(-h * 0.5, q * 0.94), Vector2(h * 0.5, q * 0.94), Vector2(h * 0.9, q * 1.02), Vector2(h * 0.86, q * 0.86), Vector2(-h * 0.86, q * 0.86)], Vector3.ZERO, "paint", Y, 28],
-		["lathe", [Vector2(-h * 0.95, 0), Vector2(-h * 0.95, q * 0.2), Vector2(-h * 0.7, q * 0.3), Vector2(h * 0.7, q * 0.3), Vector2(h * 0.95, q * 0.2), Vector2(h * 0.95, 0)], Vector3.ZERO, "metal", Y, 18]]
+		["lathe", [Vector2(-h * 0.95, 0), Vector2(-h * 0.95, q * 0.2 * hs), Vector2(-h * 0.7, q * 0.3 * hs), Vector2(h * 0.7, q * 0.3 * hs), Vector2(h * 0.95, q * 0.2 * hs), Vector2(h * 0.95, 0)], Vector3.ZERO, "metal", Y, 18]]
 	if spokes < 1:
 		it.append(["lathe", [Vector2(-h * 0.5, q * 0.95), Vector2(-h * 0.75, q * 0.55), Vector2(-h * 0.6, q * 0.25), Vector2(h * 0.6, q * 0.25), Vector2(h * 0.75, q * 0.55), Vector2(h * 0.5, q * 0.95)], Vector3.ZERO, "paint", Y, 28])
 	for i in spokes:
 		var a := TAU * i / spokes
 		it.append(["box", Vector3(h * 1.1, q * 0.8, minf(q * 0.28, q * 2.4 / spokes)), Vector3(0, cos(a), sin(a)) * q * 0.55, "paint", Vector3(rad_to_deg(a), 0, 0)])
-	for i in 8:
-		var a := TAU * i / 8.0
-		it.append(["cyl", Vector3(q * 0.035, w * 1.0, q * 0.035), Vector3(0, cos(a), sin(a)) * q * 0.2, "dark", Z90])
+	var nt := int(val(id, g, "nut"))
+	for i in nt:
+		var a := TAU * i / nt
+		it.append(["cyl", Vector3(q * 0.035, w * 1.0, q * 0.035), Vector3(0, cos(a), sin(a)) * q * 0.2 * hs, "dark", Z90])
 	if not track and tread != 1:
 		var n := 16 if tread == 2 else 28
 		for i in n:
@@ -1162,14 +1428,15 @@ static func bake(design: Dictionary, body: Dictionary) -> Array:
 # ---------- Лепка ----------
 
 ## Точки оболочки: [{p — место в машине, refs — [[клетка, угол], …]}]. Совпавшие углы соседей — одна точка.
-static func points(design: Dictionary) -> Array:
+static func points(design: Dictionary, only := []) -> Array:
 	var out := {}
-	for c in design:
+	for c in (design if only.is_empty() else only):
+		if not design.has(c): continue
 		var id: String = design[c][0]
-		if not id in HULL: continue
+		if only.is_empty() and not id in HULL: continue
 		var g: Dictionary = design[c][2] if design[c].size() > 2 else {}
 		var tr := place(c, design[c][1], id, g)
-		var p := corners(id, g)
+		var p := cage(id, float(side(c)), g)
 		for i in 8:
 			var q: Vector3 = tr * p[i]
 			var k := Vector3i((q * 200.0).round())

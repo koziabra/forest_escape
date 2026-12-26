@@ -431,7 +431,11 @@ func _props() -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	add_child(mi)
+	tree_mm = mm
+	tree_x = tr
 	var tb := StaticBody3D.new() # стволы — настоящие препятствия
+	tb.set_meta("trees", true)
+	tree_body = tb
 	var cy := CylinderShape3D.new()
 	cy.radius = 0.3
 	cy.height = 6.0
@@ -440,7 +444,55 @@ func _props() -> void:
 		cs.shape = cy
 		cs.position = t.origin + Vector3.UP * 3.0
 		tb.add_child(cs)
+		tree_cs.append(cs)
 	add_child(tb)
+	stump = CylinderMesh.new()
+	stump.top_radius = 0.2
+	stump.bottom_radius = 0.27
+	stump.height = 0.9
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(0.2, 0.14, 0.09)
+	stump.material = sm
+
+var tree_mm: MultiMesh
+var tree_x: Array = []
+var tree_cs: Array = []
+var tree_body: StaticBody3D
+var stump: CylinderMesh
+var felled := {}         # номер ели -> пенёк
+
+## Сколько энергии (Дж) нужно, чтобы сломать ствол.
+func tree_energy(i: int) -> float:
+	return 22000.0 * pow(tree_x[i].basis.get_scale().x, 3.0)
+
+## Валит ель: ствол ломается у земли и падает по направлению удара.
+func fell(i: int, v: Vector3) -> void:
+	if felled.has(i): return
+	var t: Transform3D = tree_x[i]
+	var k := t.basis.get_scale().x
+	tree_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), t.origin - Vector3.UP * 50.0))
+	tree_cs[i].set_deferred("disabled", true)
+	var st := MeshInstance3D.new()
+	st.mesh = stump
+	st.scale = Vector3.ONE * k
+	st.position = t.origin + Vector3.UP * 0.4 * k
+	st.rotation = Vector3(randf_range(-0.1, 0.1), 0, randf_range(-0.1, 0.1))
+	add_child(st)
+	felled[i] = st
+	if fx: fx.tree(tree_mm.mesh, t, k, v)
+
+func fell_near(at: Vector3, rad: float) -> void:
+	for i in tree_x.size():
+		var o: Vector3 = tree_x[i].origin
+		if absf(o.x - at.x) < rad and absf(o.z - at.z) < rad and Vector2(o.x - at.x, o.z - at.z).length() < rad and absf(o.y - at.y) < rad + 6.0:
+			fell(i, (o - at).normalized() * 6.0)
+
+func regrow() -> void:
+	for i in felled:
+		felled[i].queue_free()
+		tree_mm.set_instance_transform(i, tree_x[i])
+		tree_cs[i].set_deferred("disabled", false)
+	felled.clear()
 
 ## Ель: ствол и пять ярусов рваных лап.
 func _tree() -> ArrayMesh:
@@ -478,6 +530,7 @@ func reset_targets() -> void:
 		c.queue_free()
 	targets.clear()
 	killed = 0
+	regrow()
 	# мишени-танки: дистанция растёт, броня толще
 	for i in 7:
 		_target(Vector3(150 + (i % 3) * 45, 0, 40 - i * 75), 40.0 + i * 55.0, 100.0, i * 0.7)

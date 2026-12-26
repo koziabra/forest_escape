@@ -212,8 +212,15 @@ func _t_inside() -> void:
 			for p in Parts.params(id):
 				g[p[0]] = p[side] if not p[2] is Array else (0 if side == 2 else p[2].size() - 1)
 			var m := Parts.mass(id, g)
+			var cor := []
+			for i in 24: cor.append(randf_range(-0.3, 0.3))
+			g.cor = cor
+			for k in Parts.SLOTS: g["k_" + k] = "ff8800"
+			m = Parts.mass(id, g)
 			var n = Parts.visual(id, Vector3i(1, 0, 0), g)
-			if not (m > 0.0 and m < 300000.0) or Parts.shape(id, g) == null: check("деталь " + id, false, [g, m])
+			for q in n.find_children("*", "MeshInstance3D", true, false):
+				if q.mesh and not q.mesh.get_aabb().is_finite(): check("меш " + id, false, q.name)
+			if not (m > 0.0 and m < 1500000.0) or Parts.shape(id, g) == null: check("деталь " + id, false, [g, m])
 			n.free()
 	check("крайние настройки всех деталей", true)
 	var d := Parts.template("Танк")
@@ -342,3 +349,34 @@ func _t_inside() -> void:
 	v.hits.append([v.by_cell[Vector3i(1, 1, -2)], 26.0, Vector3(1, 1, -3), Vector3(0, 0, 1)])
 	await wait(0.5)
 	check("сильный удар разваливает на куски", v.parts.size() < pc, [pc, v.parts.size(), fx.bits.size()])
+	print("== Ёлки, остов, гусеницы")
+	for n in ["Танк", "Бронемашина"]:
+		start(Parts.template(n), 1)
+		await wait(0.5)
+		var ti := 0
+		for i in world.tree_x.size(): # ель на ровном месте
+			var o: Vector3 = world.tree_x[i].origin
+			if absf(world.height(o.x, o.z + 14) - o.y) < 0.9 and absf(world.height(o.x, o.z + 7) - o.y) < 0.6 and world.height(o.x, o.z) > 6.0:
+				ti = i
+				break
+		var o: Vector3 = world.tree_x[ti].origin
+		v.global_transform = Transform3D(Basis.IDENTITY, Vector3(o.x, world.height(o.x, o.z + 12) + 1.3, o.z + 12))
+		v.linear_velocity = Vector3(0, 0, -22)
+		v.prev_v = v.linear_velocity
+		var c0: int = v.parts.size()
+		await wait(0.9)
+		check(n + " валит ёлку", world.felled.has(ti) and v.parts.size() > c0 * 0.8 and v.linear_velocity.length() > 8.0, [world.felled.size(), c0, v.parts.size(), v.linear_velocity.length()])
+	world.regrow()
+	start(Parts.template("Танк"), 0)
+	await wait(1)
+	for p in v.parts.duplicate():
+		if p.id == "cockpit": v._hurt(p, 150.0)
+	await wait(0.5)
+	check("без кабины остаётся остов", v.wreck and v.parts.size() > 20, v.parts.size())
+	for p in v.parts.duplicate():
+		if p.id == "track" and p.cell.x > 0: v._hurt(p, 150.0)
+	await wait(0.5)
+	check("гусеница без катков падает", v.tracks.size() <= 1, v.tracks.size())
+	v._remove(v.parts.duplicate(), true)
+	await wait(0.3)
+	check("лент в воздухе не остаётся", v.tracks.is_empty() and v.mounted.find_children("*", "MultiMeshInstance3D", true, false).is_empty() and v.speed == 0.0, v.tracks.size())

@@ -232,6 +232,8 @@ func _impact(s: Dictionary, hit: Dictionary) -> bool:
 	if body.has_method("take_hit"):
 		var pw: float = g.pen * (s.vel.length() / g.v if g.v > 100.0 and not g.get("heat", false) else 1.0)
 		body.take_hit(hit.position, s.vel, g, pw, hit.normal)
+	if body.has_meta("trees") and g.dmg > 12.0:
+		world.fell(hit.shape, s.vel.normalized() * 7.0)
 	if body.has_meta("crate") and g.dmg > 1.5:
 		smash(body, s.vel.normalized() * 6.0)
 	if body.has_meta("target"):
@@ -281,6 +283,7 @@ func explode(at: Vector3, r: float, dmg: float, skip = null) -> void:
 		var d := Vector3(randf_range(-1, 1), randf_range(1.0, 2.5), randf_range(-1, 1))
 		puff(at, d * sq * 3.0, 0.22 * sq, 0.1, 1.4, Color(0.13, 0.1, 0.07, 0.95), -9.8)
 	sound("boom", at, 4.0 + r * 0.4, clampf(1.5 - r * 0.05, 0.6, 1.5))
+	if r > 2.5 and world: world.fell_near(at, r * 0.8)
 	var q := PhysicsShapeQueryParameters3D.new()
 	var sp := SphereShape3D.new()
 	sp.radius = r * 1.5
@@ -440,6 +443,38 @@ func break_mesh(m: MeshInstance3D, thick: float, mass: float, vel: Vector3, n: i
 		rb.linear_velocity = vel * 0.8 + o * randf_range(3, 11) + Vector3.UP * randf_range(1, 6)
 		rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
 		bits.append([rb, randf_range(14, 24), 0.0, 24.0])
+	_trim()
+
+## Падающая ель.
+func tree(m: Mesh, t: Transform3D, k: float, v: Vector3) -> void:
+	var rb := RigidBody3D.new()
+	rb.collision_layer = 8
+	rb.collision_mask = 1
+	rb.mass = 350.0 * k * k * k
+	rb.angular_damp = 0.5
+	rb.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	rb.center_of_mass = Vector3(0, 2.6 * k, 0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	mi.scale = Vector3.ONE * k
+	rb.add_child(mi)
+	for q in [[1.0, 0.2], [3.0, 0.9], [5.2, 0.5]]: # крона пружинит о землю
+		var cs := CollisionShape3D.new()
+		var sp := SphereShape3D.new()
+		sp.radius = q[1] * k
+		cs.shape = sp
+		cs.position.y = (q[0] + 0.6) * k
+		rb.add_child(cs)
+	add_child(rb)
+	rb.global_transform = Transform3D(t.basis.orthonormalized(), t.origin + Vector3.UP * 0.5)
+	var h := Vector3(v.x, 0, v.z)
+	h = h.normalized() if h.length() > 0.1 else Vector3.RIGHT
+	rb.linear_velocity = h * clampf(v.length() * 0.35, 0.5, 6.0) + Vector3.UP * 0.6
+	rb.angular_velocity = Vector3.UP.cross(h) * clampf(0.5 + v.length() * 0.1, 0.7, 2.5)
+	bits.append([rb, 40.0, 0.0, 40.0])
+	for i in 8: # щепки и хвоя
+		puff(t.origin + Vector3.UP * randf_range(0.5, 3.0), h * randf_range(0, 4) + Vector3(randf_range(-2, 2), randf_range(0, 3), randf_range(-2, 2)), 0.25, 0.4, randf_range(0.5, 1.2), Color(0.12, 0.14, 0.06, 0.8), -5.0)
+	sound("pop", t.origin, 6.0, 0.4)
 	_trim()
 
 func explode_soft(at: Vector3, r: float) -> void:

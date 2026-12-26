@@ -172,7 +172,7 @@ func _draw() -> void:
 		_text(Vector2(0, h * 0.34), "ПОЖАР!", 30, Color(1, 0.4, 0.15), HORIZONTAL_ALIGNMENT_CENTER, w)
 	if car.vrs > 0.4 and car.kind == "heli" and not car.on_ground:
 		_text(Vector2(0, h * 0.3), "ВИХРЕВОЕ КОЛЬЦО! Лети вперёд", 26, Color(1, 0.35, 0.25), HORIZONTAL_ALIGNMENT_CENTER, w)
-	if car.parts.is_empty():
+	if car.parts.is_empty() or car.wreck:
 		_text(Vector2(0, h * 0.4), "Машина разрушена. Нажми «Заново» или «Ангар»", 28, Color(1, 0.6, 0.35), HORIZONTAL_ALIGNMENT_CENTER, w)
 	if msg_t > 0.0:
 		_text(Vector2(0, h * 0.24), msg, 24, Color(1, 0.88, 0.5, minf(msg_t, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, w)
