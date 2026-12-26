@@ -432,6 +432,9 @@ func update(dt: float, lk: float) -> void:
 func _light() -> void:
 	var q := Vector2(global_position.x, global_position.z)
 	var z := "banya" if World.BANYA.grow(1.0).has_point(q) else ("nura" if World.NURA.grow(1.0).has_point(q) else "house")
+	var hi := World.hut_in(q, 1.0, true)
+	if hi >= 0:
+		z = "hut%d" % hi
 	for m in mats:
 		if z != zone:
 			w._apply_vol(m, z)

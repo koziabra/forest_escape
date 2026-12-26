@@ -33,7 +33,7 @@ func _run() -> void:
 		p.global_position = e - Vector3(0, 1.6, 0)
 		p.reset_physics_interpolation()
 		p.head.global_position = e
-		main.inside = 1.0 if World.HOUSE.has_point(Vector2(e.x, e.z)) or World.BANYA.has_point(Vector2(e.x, e.z)) or World.NURA.has_point(Vector2(e.x, e.z)) else 0.0
+		main.inside = 1.0 if World.indoor(Vector2(e.x, e.z)) else 0.0
 		p.on = not off; p.torch.visible = not off; p.bounce.visible = not off
 		for i in 12: await process_frame
 		p.torch.global_basis = p.cam.global_basis

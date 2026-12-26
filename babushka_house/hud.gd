@@ -1,6 +1,6 @@
 class_name Hud
 extends CanvasLayer
-# Интерфейс: зерно/виньетка, стик, кнопки фонаря и действия, мысли героя, цель, затемнения с надписью.
+# Интерфейс: зерно/виньетка, стик, фонарь, знак руки (можно что-то сделать), мысли героя, затемнения с надписью.
 
 var player: Player
 var root: Control
@@ -12,7 +12,9 @@ var title: Label
 var sub: Label
 var act_btn: Button
 var cap: Label            # мысли героя
-var goal_l: Label         # что делать
+var act_name := ""        # что сделает рука (на экране не пишется)
+var menu_btn: Button      # пауза (на телефоне)
+var hand: Control
 var cap_tw: Tween
 var sheet: Panel          # записка
 var black_tw: Tween
@@ -71,24 +73,52 @@ func _ready() -> void:
 	cap.offset_right = -220
 	cap.offset_top = -150
 	cap.offset_bottom = -34
-	goal_l = _text(19, Color(0.80, 0.76, 0.68, 0.85))
-	goal_l.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	goal_l.offset_top = 22
-	goal_l.offset_bottom = 60
+	menu_btn = _button("", 10, 30, 0.02)
+	menu_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	menu_btn.offset_left = -92
+	menu_btn.offset_right = -36
+	menu_btn.offset_top = 26
+	menu_btn.offset_bottom = 82
+	menu_btn.draw.connect(func():
+		for x in [22.0, 34.0]:
+			menu_btn.draw_line(Vector2(x, 18), Vector2(x, 38), Color(1, 0.93, 0.8, 0.45), 4.0, true))
+	menu_btn.visible = false
+	root.add_child(menu_btn)
 	black = ColorRect.new()
 	black.color = Color.BLACK
 	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(black)
-	title = _label("Бабушкин дом", 46, 0.9)
-	sub = _label("\n\n\n\nЛучше играть в наушниках", 18, 0.45)
+	title = _label("", 46, 0.9)
+	sub = _label("", 18, 0.45)
+	title.add_theme_font_override("font", Menu.face())
+	title.add_theme_font_size_override("font_size", 54)
 	act_btn = _button("", 22, 14, 0.16)
 	act_btn.set_anchors_preset(Control.PRESET_CENTER)
-	act_btn.offset_left = -170
-	act_btn.offset_right = 170
-	act_btn.offset_top = 96
-	act_btn.offset_bottom = 160
+	hand = Control.new()
+	hand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hand.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hand.draw.connect(_draw_hand)
+	act_btn.add_child(hand)
 	act_btn.visible = false
 	root.add_child(act_btn)
+
+# раскрытая ладонь
+func _draw_hand() -> void:
+	var c := hand.size * 0.5
+	var k := Color(1, 0.94, 0.84, 0.88)
+	hand.draw_circle(c, 37, Color(0.04, 0.03, 0.02, 0.42))
+	hand.draw_arc(c, 37, 0, TAU, 48, Color(1, 0.93, 0.8, 0.28), 2.0, true)
+	var ln := func(a: Vector2, b: Vector2, wd: float):
+		hand.draw_line(c + a, c + b, k, wd, true)
+		hand.draw_circle(c + a, wd * 0.5, k)
+		hand.draw_circle(c + b, wd * 0.5, k)
+	ln.call(Vector2(-7.5, 1), Vector2(-10.5, -13), 4.6)
+	ln.call(Vector2(-2.3, -1), Vector2(-3.4, -18), 4.8)
+	ln.call(Vector2(3.0, -1), Vector2(3.8, -17), 4.8)
+	ln.call(Vector2(8.0, 1), Vector2(10.6, -11), 4.4)
+	ln.call(Vector2(-6.5, 11), Vector2(-15.5, 1), 5.0)
+	hand.draw_colored_polygon(PackedVector2Array([c + Vector2(-9.8, 0), c + Vector2(10.2, 0), c + Vector2(10.0, 9), c + Vector2(5.5, 18), c + Vector2(-4.5, 18), c + Vector2(-9.0, 12)]), k)
+
 
 func _button(txt: String, sz: int, rad: int, a: float) -> Button:
 	var b := Button.new()
@@ -172,12 +202,20 @@ func paper(t: String) -> void:
 	if t == "":
 		tw.tween_callback(func(): sheet.visible = false)
 
-func goal(t: String) -> void:
-	goal_l.text = t
-
-func action(t: String) -> void:
+# рука на экране: здесь можно что-то сделать. words — показать надпись (для кнопок на чёрном экране)
+func action(t: String, words := false) -> void:
+	act_name = t
 	act_btn.visible = t != ""
-	act_btn.text = t if DisplayServer.is_touchscreen_available() else "[E]  " + t
+	act_btn.text = t if words else ""
+	hand.visible = not words
+	(act_btn.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a = 0.45 if words else 0.0
+	(act_btn.get_theme_stylebox("normal") as StyleBoxFlat).border_color.a = 0.30 if words else 0.0
+	var h := Vector2(170, 32) if words else Vector2(42, 42)
+	act_btn.offset_left = -h.x
+	act_btn.offset_right = h.x
+	act_btn.offset_top = 128 - h.y
+	act_btn.offset_bottom = 128 + h.y
+
 
 # затемнение с надписью: a = 1 — чёрный экран
 func fade(a: float, dur: float, big := "", small := "") -> void:
@@ -210,6 +248,11 @@ func reveal() -> void:
 	tw.parallel().tween_property(title, "modulate:a", 0.0, 2.4)
 	tw.parallel().tween_property(sub, "modulate:a", 0.0, 1.4)
 	tw.tween_callback(func(): black.visible = false)
+
+# игра идёт: на телефоне видна кнопка паузы
+func playing(on: bool) -> void:
+	menu_btn.visible = on and DisplayServer.is_touchscreen_available()
+
 
 func torch_state(on: bool, has := true) -> void:
 	btn.visible = has and DisplayServer.is_touchscreen_available()

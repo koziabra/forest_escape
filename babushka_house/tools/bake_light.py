@@ -9,6 +9,8 @@ R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 S = json.load(open(R + "/build/solids.json")); VX = 0.125; ALB = 0.38
 os.makedirs(R + "/baked", exist_ok=True)
 VOL = {"house": ((-7, -.25, -6), (112, 52, 108), ("lamp", "porch", "icon_l")), "banya": ((8.5, -.25, -6.5), (64, 34, 56), (None, None, "ember")), "nura": ((-1.5, -.25, 27.5), (80, 34, 72), ("nlamp", None, None))}
+HUTS = [(-24., 8.5, 3.8, 3.1), (29.5, 8., 4.2, 3.3), (-15., 31.5, 3.7, 3.), (19.5, 31., 3.6, 3.)]      # как в village.gd: центр x, z, полуширина, полуглубина
+for i, (x, z, a, b) in enumerate(HUTS): VOL[f"hut{i}"] = ((x - a - 1.6, -.25, z - b - 1.6), (int((2 * a + 3.2) / .125), 34, int((2 * b + 3.2) / .125)), ("hcandle" if i == 1 else None, None, None))
 if len(sys.argv) > 1: VOL = {k: VOL[k] for k in sys.argv[1:]}
 
 def occupancy(mn, d):

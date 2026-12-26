@@ -3,7 +3,8 @@ config_version=5
 
 [application]
 
-config/name="Бабушкин дом"
+config/name="Не открывай"
+config/quit_on_go_back=false
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.png"
@@ -86,6 +87,10 @@ amb_c={
 "value": Vector3(0, 0, 0)
 }
 amb_d={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+amb_e={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }

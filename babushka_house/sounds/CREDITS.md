@@ -75,3 +75,9 @@
 
 ## Голос
 voice1–voice5 — синтез речи RHVoice (github.com/RHVoice/RHVoice, голос «elena», LGPL), обработан скриптом tools/gen_voice.py
+
+## Музыка
+lullaby — своя мелодия, создана скриптом tools/gen_music.py
+
+## Шрифт
+Oranienbaum (Oleg Pospelov, Jovanny Lemonad), лицензия SIL OFL 1.1 — fonts/OFL.txt

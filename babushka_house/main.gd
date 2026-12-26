@@ -1,6 +1,6 @@
 extends Node3D
-# Бабушкин дом — хоррор от первого лица.
-# Главная сцена: собирает участок, игрока, звук, интерфейс и запускает сюжет (story.gd).
+# «Не открывай» — хоррор от первого лица.
+# Главная сцена: собирает село, игрока, звук, интерфейс, показывает меню и запускает сюжет (story.gd) или прогулку (roam.gd).
 
 var world: World
 var player: Player
@@ -19,6 +19,9 @@ var flick := FastNoiseLite.new()
 var story: Story
 var story_from := ""        # "ночь" — начать сразу с ночи (для проверок)
 var story_on := true        # инструменты проверки выключают сюжет: вечер, фонарь в руках
+var skip_menu := false      # проверки начинают сразу с сюжета
+var menu: Menu
+var roaming := false
 var T := {}                 # текущее время суток
 
 const TOD := {
@@ -30,6 +33,9 @@ const TOD := {
 
 func _ready() -> void:
 	flick.frequency = 1.0
+	get_tree().paused = false
+	Save.read()
+	Save.apply()
 	hud = Hud.new()
 	add_child(hud)
 	# даём экрану загрузки показаться
@@ -55,16 +61,87 @@ func _ready() -> void:
 	get_viewport().scaling_3d_scale = res_scale
 	for i in 4:
 		await get_tree().process_frame
+	player.pause.connect(_pause)
 	ready_done = true
-	if story_on:
-		story = Story.new()
-		add_child(story)
-		story.setup(self)
-	else:
+	if not story_on:
 		player.has_torch = true
 		player.body.hold = true
 		player.set_torch(true)
+		player.activate(true)
 		hud.reveal()
+	elif story_from != "" or skip_menu:
+		start(Story.new())
+	else:
+		_menu()
+
+
+# ---------------- меню, сюжет, прогулка ----------------
+func _menu() -> void:
+	player.visible = false
+	player.frozen = true
+	hud.root.visible = false
+	menu = Menu.new()
+	add_child(menu)
+	menu.setup(self, false)
+	var what: String = await menu.picked
+	hud.black.color.a = 0.0
+	hud.fade(1.0, 1.2)
+	hud.root.visible = true
+	await menu.leave()
+	menu = null
+	player.visible = true
+	player.frozen = false
+	player.cam.current = true
+	if what.begins_with("прогулка:"):
+		var r := Roam.new()
+		r.tod = what.get_slice(":", 1)
+		roaming = true
+		start(r)
+		return
+	story_from = Save.part if what == "продолжить" else ""
+	var s := Story.new()
+	s.keep = true
+	start(s)
+
+
+func start(s: Story) -> void:
+	story = s
+	add_child(story)
+	player.activate(true)
+	story.setup(self)
+
+
+func _pause() -> void:
+	if menu or story == null:
+		return
+	player.activate(false)
+	get_tree().paused = true
+	menu = Menu.new()
+	add_child(menu)
+	hud.visible = false
+	menu.setup(self, true)
+	var what: String = await menu.picked
+	if what == "в меню":
+		get_tree().paused = false
+		story.free()      # иначе сюжет попробует идти дальше уже без сцены
+		story = null
+		get_tree().reload_current_scene()
+		return
+	await menu.leave()
+	menu = null
+	hud.visible = true
+	get_tree().paused = false
+	player.activate(true)
+	if what.begins_with("время:"):
+		(story as Roam).change_time(what.get_slice(":", 1))
+
+
+func _notification(n: int) -> void:
+	if n == NOTIFICATION_WM_GO_BACK_REQUEST:      # «назад» на телефоне
+		if menu:
+			menu._back()
+		else:
+			_pause()
 
 
 func set_tod(n: String) -> void:
@@ -96,8 +173,8 @@ func _process(dt: float) -> void:
 	if world == null or player == null or T.is_empty():
 		return
 	_lights()
-	var p := player.global_position
-	var tgt := 1.0 if (World.HOUSE.has_point(Vector2(p.x, p.z)) or World.BANYA.has_point(Vector2(p.x, p.z)) or World.NURA.has_point(Vector2(p.x, p.z))) else 0.0
+	var p := get_viewport().get_camera_3d().global_position      # в меню смотрим другой камерой
+	var tgt := 1.0 if World.indoor(Vector2(p.x, p.z)) else 0.0
 	inside = move_toward(inside, tgt, dt * 0.9)
 	for s in world.shafts:      # с улицы лучей в комнатах не видно
 		s[0].visible = shafts_on and inside > 0.05 and s[1] == (T.day > 0.0)
@@ -126,6 +203,9 @@ func _lights() -> void:
 	world.lamp.light_energy = 2.6 * a
 	world.porch.light_energy = 5.0 * b
 	world.ember.light_energy = 3.2 * e
+	var vl := world.village
+	if vl.hlamp.visible:      # свеча в доме со ставнями
+		vl.candle(1.0 + flick.get_noise_2d(t * 5.5, 80) * 0.32 + flick.get_noise_2d(t * 1.3, 90) * 0.2)
 	world.icon_l.light_energy = 1.25 * i
 	var g := RenderingServer
 	g.global_shader_parameter_set("amb_a", Vector3(1.0, 0.50, 0.19) * 1.5 * a)

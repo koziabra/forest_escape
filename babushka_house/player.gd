@@ -47,6 +47,8 @@ var auto := false           # сюжет ведёт игрока шагами к
 var auto_to := Vector2.ZERO
 var auto_v := 1.0
 signal act                  # нажата кнопка действия
+signal pause                # Esc или кнопка паузы
+var active := false         # в меню игрок ничего не слышит
 var last_step := -1
 var body: Body               # видимое тело
 var stride := 0.75          # длина шага
@@ -126,7 +128,17 @@ func _ready() -> void:
 	head.global_position = global_position + Vector3(0, EYE, 0)
 	torch.visible = false
 	bounce.visible = false
-	if not DisplayServer.is_touchscreen_available() and DisplayServer.get_name() != "headless":
+
+
+# меню закрыто — мышь снова крутит головой
+func activate(on: bool) -> void:
+	active = on
+	stick = Vector2.ZERO
+	move_id = -1
+	look_id = -1
+	hud.stick_hide()
+	hud.playing(on)
+	if on and not DisplayServer.is_touchscreen_available() and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -201,9 +213,13 @@ func sees(p: Vector3, cone := 0.9) -> bool:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if not active:
+		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
-			if hud.act_btn.visible and hud.act_btn.get_global_rect().grow(14).has_point(e.position):
+			if hud.menu_btn.visible and hud.menu_btn.get_global_rect().grow(16).has_point(e.position):
+				pause.emit()
+			elif hud.act_btn.visible and hud.act_btn.get_global_rect().grow(14).has_point(e.position):
 				try_act()
 			elif hud.btn.visible and hud.btn.get_global_rect().grow(16).has_point(e.position):
 				toggle()      # напрямую: работает и вторым пальцем на ходу
@@ -225,12 +241,14 @@ func _unhandled_input(e: InputEvent) -> void:
 			stick = ((e.position - origin) / 85.0).limit_length(1.0)
 			hud.stick_show(origin, stick)
 		elif e.index == look_id:
-			_look(e.relative * SENS)
+			_look(e.relative * SENS * Save.sens)
 	elif e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_look(e.relative * MOUSE)
+		_look(e.relative * MOUSE * Save.sens)
 	elif e is InputEventMouseButton and e.pressed and not DisplayServer.is_touchscreen_available():
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and e.button_index == MOUSE_BUTTON_LEFT:
 			try_act()
+		elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and e.button_index == MOUSE_BUTTON_RIGHT:
+			toggle()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_F:
@@ -238,7 +256,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.physical_keycode == KEY_E:
 			try_act()
 		elif e.physical_keycode == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			pause.emit()
 
 
 func _look(d: Vector2) -> void:
@@ -254,7 +272,7 @@ func _look(d: Vector2) -> void:
 
 func on_wood() -> bool:
 	var p := Vector2(global_position.x, global_position.z)
-	return World.HOUSE.grow(0.2).has_point(p) or World.BANYA.grow(0.2).has_point(p) or Rect2(-4.5, 4, 2.3, 2.7).has_point(p) or World.NURA.grow(0.2).has_point(p) or Rect2(0.5, 27, 2, 2).has_point(p)
+	return World.HOUSE.grow(0.2).has_point(p) or World.BANYA.grow(0.2).has_point(p) or Rect2(-4.5, 4, 2.3, 2.7).has_point(p) or World.NURA.grow(0.2).has_point(p) or Rect2(0.5, 27, 2, 2).has_point(p) or World.hut_in(p, 0.2, true) in [0, 1, 2]
 
 
 func _physics_process(dt: float) -> void:

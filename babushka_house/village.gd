@@ -1,10 +1,12 @@
 class_name Village
 extends RefCounted
-# Соседние дома, калитка, дорога. Дом тёти Нюры (через дорогу) — с комнатой внутри, остальные видны снаружи.
+# Соседние дома, калитки, дорога. Обстановка четырёх пустых домов — в huts.gd.
 
 # [центр, поворот, полуширина, полуглубина, вид]
 const HUTS := [[Vector2(-24.0, 8.5), 0.07, 3.8, 3.1, "заколоченный"], [Vector2(29.5, 8.0), -0.09, 4.2, 3.3, "ставни"],
 	[Vector2(-15.0, 31.5), PI - 0.05, 3.7, 3.0, "пустой"], [Vector2(19.5, 31.0), PI + 0.06, 3.6, 3.0, "сгоревший"]]
+# участки соседей: на прогулке по ним можно ходить
+const LOTS := [Rect2(-33, 2, 19, 15), Rect2(20, 1, 19, 16), Rect2(-26, 25, 19, 13.5), Rect2(14, 25, 13.5, 13.5)]
 const NF := World.NF
 const NC := 2.35            # высота потолка у Нюры
 const DOOR_OPEN := -1.95    # дверь Нюры открыта внутрь
@@ -22,6 +24,16 @@ var note: MeshInstance3D
 var granny: MeshInstance3D  # фигура на стуле
 var claws: MeshInstance3D   # царапины на бабушкиной двери
 var prints: MeshInstance3D  # следы
+var hgates: Array = []      # калитки соседей
+var hdoors: Array = []      # двери соседей (у сгоревшего дома двери нет)
+var boards: MeshInstance3D  # доски на двери заколоченного дома
+var boards_off: MeshInstance3D            # они же, оторванные
+var hlamp: OmniLight3D      # свеча в доме со ставнями
+var papers: Array = []      # записки в домах: [узел, текст]
+var birch: Node3D
+var cart: Node3D
+var road_cols: Array[CollisionShape3D] = []        # береза и телега перегораживают дорогу
+var free_cols: Array[CollisionShape3D] = []        # они же, убранные на обочину
 
 
 func _init(wo: World) -> void:
@@ -39,6 +51,32 @@ static func lot_d(p: Vector2) -> float:
 	return d
 
 
+# расстояние до четырёх пустых домов (без дома Нюры)
+static func hut_d(p: Vector2) -> float:
+	var d := 1e9
+	for h in HUTS:
+		var q := (p - h[0] as Vector2).rotated(h[1])
+		d = minf(d, Vector2(maxf(absf(q.x) - h[2], 0), maxf(absf(q.y) - h[3], 0)).length())
+	return d
+
+
+static func in_lot(p: Vector2) -> bool:
+	for r in LOTS:
+		if r.grow(0.5).has_point(p):
+			return true
+	return false
+
+
+# точка перед крыльцом и калитка напротив неё
+static func porch_at(i: int, out := 2.6) -> Vector2:
+	var h: Array = HUTS[i]
+	return (h[0] as Vector2) + Vector2(-h[2] + 1.1, h[3] + out).rotated(-h[1])
+
+
+static func gate_at(i: int) -> Vector2:
+	return Vector2(porch_at(i, 6.0).x, 17.0 if HUTS[i][0].y < 21.0 else 25.0)
+
+
 # палисадник между домом и дорогой: деревья там не растут
 static func front(p: Vector2) -> bool:
 	for h in HUTS:
@@ -53,7 +91,7 @@ func build() -> void:
 		_hut(i)
 	_nura()
 	_nura_room()
-	_gate()
+	gate = _wicket(Vector3(-1.58, 0, 17.0))
 	_road()
 	_marks()
 	w.trim = World.BLUEP
@@ -79,18 +117,18 @@ func _leaf(par: Node3D, hinge: Vector3, size: Vector3, b: MeshBuilder, v: String
 	sh.size = size
 	cs.shape = sh
 	w.body.add_child(cs)
-	return {"node": n, "col": cs, "size": size}
+	return {"node": n, "col": cs, "size": size, "yaw": 0.0}
 
 
 static func set_leaf(d: Dictionary, a: float) -> void:
 	var n: Node3D = d.node
-	n.rotation.y = a
-	var bs := Basis(Vector3.UP, a)
+	n.rotation.y = d.yaw + a
+	var bs := Basis(Vector3.UP, d.yaw + a)
 	(d.col as CollisionShape3D).transform = Transform3D(bs, n.position + bs * Vector3(d.size.x * 0.5, d.size.y * 0.5, 0))
 
 
 # калитка: распахивается во двор
-func _gate() -> void:
+func _wicket(at: Vector3) -> Dictionary:
 	var b := MeshBuilder.new(71)
 	for i in 8:
 		b.box("log", Vector3(0.065 + i * 0.146, 0.80 + 0.05 * sin(i * 0.45), 0), Vector3(0.115, 1.4 + 0.1 * sin(i * 0.45), 0.024), {"col": World.GREY * b.rng.randf_range(0.8, 1.05), "bev": 0.004})
@@ -100,18 +138,22 @@ func _gate() -> void:
 	b.beam("wood", Vector3(0.08, 0.4, -0.045), Vector3(1.08, 1.1, -0.045), 0.03, 0.08, {"col": World.GREY})
 	b.lathe("metal", Vector3(1.03, 1.0, 0.03), [Vector2(0.034, 0), Vector2(0.041, 0.006), Vector2(0.034, 0.012), Vector2(0.027, 0.006), Vector2(0.034, 0)], 12, World.IRON, Basis(Vector3.RIGHT, PI * 0.5))
 	b.beam("metal", Vector3(0.93, 1.02, -0.07), Vector3(1.17, 1.02, -0.07), 0.022, 0.012, {"col": World.IRON})
-	gate = _leaf(w, Vector3(-1.58, 0, 17.0), Vector3(1.16, 1.7, 0.06), b, "")
-	set_leaf(gate, 0.0)
+	var d := _leaf(w, at, Vector3(1.16, 1.7, 0.06), b, "")
+	set_leaf(d, 0.0)
+	return d
 
 
-# ---------------- дома, видные только снаружи ----------------
+# ---------------- четыре пустых дома ----------------
 func _hut(i: int) -> void:
 	var h: Array = HUTS[i]
 	var hx: float = h[2]
 	var hz: float = h[3]
 	var kind: String = h[4]
 	var o := Transform3D(Basis(Vector3.UP, h[1]), Vector3(h[0].x, 0, h[0].y))
-	var b := MeshBuilder.new(80 + i)
+	w.xf = o
+	var v := "hut%d" % i
+	var b := w.zone(v + "_ext", v)
+	var n := w.zone(v + "_int", v)
 	b.no_bev = true
 	var F := 0.5
 	var H := 2.35
@@ -120,7 +162,7 @@ func _hut(i: int) -> void:
 	w.log_c = [Color(0.72, 0.72, 0.74), Color(1.0, 0.85, 0.62), Color(0.85, 0.80, 0.76), Color(0.16, 0.145, 0.14)][i]
 	for q in [[Vector3(0, 0.12, hz + 0.08), Vector3(hx * 2 + 0.4, 0.55, 0.3)], [Vector3(0, 0.12, -hz - 0.08), Vector3(hx * 2 + 0.4, 0.55, 0.3)], [Vector3(hx + 0.08, 0.12, 0), Vector3(0.3, 0.55, hz * 2)], [Vector3(-hx - 0.08, 0.12, 0), Vector3(0.3, 0.55, hz * 2)]]:
 		b.box("brick", q[0], q[1], {"uv": "wall", "col": Color(0.75, 0.72, 0.70) * (0.4 if burnt else 1.0)})
-	w.body.add_child(_box(o, Vector3(0, 1.5, 0), Vector3(hx * 2 + 0.3, 3.4, hz * 2 + 0.3)))
+		w.col(q[0], q[1])
 	var dx := -hx + 1.1
 	var wf := [[dx + 1.9, 0.9, 0.85, 1.15], [hx - 0.9, 0.9, 0.85, 1.15]]
 	var ws := [[-0.9, 0.85, 0.85, 1.15], [1.1, 0.85, 0.85, 1.15]]
@@ -128,20 +170,44 @@ func _hut(i: int) -> void:
 	var top := F + H + 0.15
 	if burnt:
 		_burnt(b, hx, hz, F)
-		_place(b, o)
+		Huts.new(self).ruin(n, hx, hz)
+		w.xf = Transform3D()
 		return
 	w.log_wall(b, "log", 0, hz, -hx, hx, 0.42, top, 0.14, wf + [ds], false, F)
 	w.log_wall(b, "log", 0, -hz, -hx, hx, 0.42, top, 0.14, [], false, F)
 	w.log_wall(b, "log", 1, hx, -hz, hz, 0.42, top, 0.14, ws, true, F)
 	w.log_wall(b, "log", 1, -hx, -hz, hz, 0.42, top, 0.14, ws, true, F)
-	# чернота внутри: в окнах ничего не разглядеть
-	b.box("soot", Vector3(0, F + H * 0.5, 0), Vector3(hx * 2 - 0.62, H, hz * 2 - 0.62), {"col": Color(0.5, 0.5, 0.5)})
-	for q in wf: w.window(0, hz - 0.10, 1.0, q[0], q[1], q[2], q[3], F, b, b, kind != "пустой")
+	# комната: обои, пол, потолок
+	var hu := Huts.new(self)
+	var wc: Color = [Color(0.72, 0.66, 0.58), Color(1.0, 0.92, 0.84), Color(0.78, 0.80, 0.74)][i]
+	var wm: String = ["wallpaper2", "wallpaper", "wallpaper2"][i]
+	w.panel(n, wm, 0, hz - 0.10, -hx + 0.1, hx - 0.1, F, H, 0.14, wf + [ds], wc)
+	w.panel(n, wm, 0, -hz + 0.10, -hx + 0.1, hx - 0.1, F, H, 0.14, [], wc)
+	w.panel(n, wm, 1, hx - 0.10, -hz + 0.1, hz - 0.1, F, H, 0.14, ws, wc)
+	w.panel(n, wm, 1, -hx + 0.10, -hz + 0.1, hz - 0.1, F, H, 0.14, ws, wc)
+	n.box("floor", Vector3(0, F - 0.06, 0), Vector3(hx * 2 - 0.3, 0.12, hz * 2 - 0.3), {"uv": "grain", "bev": 0.0, "noff": true, "col": Color(0.80, 0.76, 0.72)})
+	w.col(Vector3(0, F - 0.15, 0), Vector3(hx * 2, 0.3, hz * 2))
+	n.box("ceil", Vector3(0, F + H + 0.05, 0), Vector3(hx * 2 - 0.2, 0.1, hz * 2 - 0.2), {"bev": 0.0, "noff": true, "col": Color(0.95, 0.88, 0.78)})
+	for x in [-hx * 0.36, hx * 0.62]:
+		n.box("wood", Vector3(x, F + H - 0.07, 0), Vector3(0.2, 0.16, hz * 2 - 0.3), {"col": Color(0.95, 0.82, 0.7), "bev": 0.015})
+	for q in wf: w.window(0, hz - 0.10, 1.0, q[0], q[1], q[2], q[3], F, b, n, kind != "пустой")
 	for q in ws:
-		w.window(1, hx - 0.10, 1.0, q[0], q[1], q[2], q[3], F, b, b, kind != "пустой")
-		w.window(1, -hx + 0.10, -1.0, q[0], q[1], q[2], q[3], F, b, b, kind != "пустой")
-	w.door_frame(b, 0, hz + 0.02, dx, 0.92, 1.95, F, 0.30, World.GREY)
-	w.door_leaf(b, Vector3(dx - 0.44, F + 0.02, hz + 0.04), 0.88, 1.9, -0.55 if kind == "пустой" else 0.0, [Color(0.6, 0.6, 0.6), Color(0.5, 0.75, 0.6), Color(0.8, 0.75, 0.7)][i], "plank", false)
+		w.window(1, hx - 0.10, 1.0, q[0], q[1], q[2], q[3], F, b, n, kind != "пустой")
+		w.window(1, -hx + 0.10, -1.0, q[0], q[1], q[2], q[3], F, b, n, kind != "пустой")
+	w.door_frame(b, 0, hz - 0.05, dx, 0.92, 1.95, F, 0.36, World.GREY)
+	# дверь открывается внутрь
+	var lb := MeshBuilder.new(170 + i)
+	w.door_leaf(lb, Vector3.ZERO, 0.88, 1.92, 0.0, [Color(0.6, 0.6, 0.6), Color(0.5, 0.75, 0.6), Color(0.8, 0.75, 0.7)][i], "plank", false)
+	var leaf := _leaf(w, o * Vector3(dx - 0.44, F + 0.02, hz - 0.15), Vector3(0.88, 1.92, 0.06), lb, v)
+	leaf.yaw = h[1]
+	set_leaf(leaf, 0.6 if kind == "пустой" else 0.0)
+	hdoors.append(leaf)
+	hu.room(i, n, hx, hz, F)
+	# крыльцо, на которое можно подняться
+	w.col(Vector3(dx, 0.3125, hz + 0.82), Vector3(1.7, 0.32, 1.40))
+	w.col(Vector3(dx, 0.045, hz + 2.28), Vector3(1.5, 0.2, 1.75), Basis(Vector3.RIGHT, 0.42))
+	for x in [-0.86, 0.86]:
+		w.col(Vector3(dx + x, 1.1, hz + 0.88), Vector3(0.08, 1.4, 1.2))
 	w._roof(b, 0, 0, hx, hz, top + 0.02, 2.1 + 0.2 * i, 0.5, 0.5, false)
 	# труба, крыльцо, козырёк
 	b.box("brick", Vector3(0.6, top + 2.1, -0.5), Vector3(0.55, 1.7, 0.55), {"uv": "wall", "col": Color(0.8, 0.74, 0.7)})
@@ -159,8 +225,17 @@ func _hut(i: int) -> void:
 		"заколоченный":
 			# окна забиты крест-накрест, крыша провалилась, забытая лестница
 			for q in wf: _boards(b, Vector3(q[0], F + 1.42, hz + 0.24), Vector3.RIGHT, Vector3.BACK)
-			for q in ws: _boards(b, Vector3(hx + 0.24, F + 1.42, q[0]), Vector3.BACK, Vector3.RIGHT)
-			_boards(b, Vector3(dx, F + 1.0, hz + 0.20), Vector3.RIGHT, Vector3.BACK)
+			for q in ws: 
+				_boards(b, Vector3(hx + 0.24, F + 1.42, q[0]), Vector3.BACK, Vector3.RIGHT)
+				_boards(b, Vector3(-hx - 0.24, F + 1.42, q[0]), Vector3.BACK, Vector3.LEFT)
+			var bb := MeshBuilder.new(180)
+			_boards(bb, Vector3(dx, F + 1.0, hz + 0.20), Vector3.RIGHT, Vector3.BACK)
+			boards = _place(bb, o)
+			var bo := MeshBuilder.new(181)
+			for q in [[-1.5, 0.05, 1.9, 0.5], [-1.2, 0.09, 2.3, -0.3], [-0.9, 0.55, 0.45, 1.25]]:
+				bo.box("plank", Vector3(dx - q[0], q[1], hz + q[2]), Vector3(1.35, 0.17, 0.025), {"basis": Basis(Vector3.UP, q[3]) * Basis(Vector3.RIGHT, PI * 0.5 if q[1] < 0.3 else 0.3), "col": World.GREY * 0.8})
+			boards_off = _place(bo, o)
+			boards_off.visible = false
 			var sl := Basis(Vector3.RIGHT, atan2(2.1, hz))
 			b.box("soot", Vector3(1.9, top + 1.17, hz * 0.52), Vector3(1.7, 0.10, 1.5), {"basis": sl})
 			for k in 5:
@@ -195,21 +270,13 @@ func _hut(i: int) -> void:
 			for q in wf:
 				b.grid("cloth", 14, 5, func(u: float, v: float): return Vector3(q[0] - 0.48 + u * 0.42 * (1.0 + 0.2 * v), F + 2.05 - v * 1.1 - 0.1 * u, hz - 0.18 + 0.02 * sin(u * 22.0)), Vector2(1.5, 3), Color(0.45, 0.42, 0.35))
 			b.box("wood", Vector3(0.9, 0.35, hz + 1.3), Vector3(1.1, 0.04, 0.5), {"basis": Basis(Vector3.BACK, 0.35), "col": World.GREY})
-	_place(b, o)
+	w.xf = Transform3D()
 
 
-func _place(b: MeshBuilder, o: Transform3D) -> void:
+func _place(b: MeshBuilder, o: Transform3D) -> MeshInstance3D:
 	var mi := _mesh(b, w)
 	mi.transform = o
-
-
-func _box(o: Transform3D, c: Vector3, s: Vector3) -> CollisionShape3D:
-	var cs := CollisionShape3D.new()
-	var bs := BoxShape3D.new()
-	bs.size = s
-	cs.shape = bs
-	cs.transform = o * Transform3D(Basis(), c)
-	return cs
+	return mi
 
 
 func _boards(b: MeshBuilder, c: Vector3, al: Vector3, ou: Vector3) -> void:
@@ -238,7 +305,7 @@ func _burnt(b: MeshBuilder, hx: float, hz: float, F: float) -> void:
 	b.box("brick", s + Vector3(0.2, 3.0, -0.1), Vector3(0.62, 3.1, 0.62), {"uv": "wall", "col": Color(0.5, 0.42, 0.40)})
 	b.box("brick", s + Vector3(0.2, 4.6, -0.1), Vector3(0.74, 0.16, 0.74), {"uv": "wall", "col": Color(0.4, 0.35, 0.33)})
 	var c := Color(0.15, 0.14, 0.135)
-	for q in [[Vector3(-3.2, 0.5, 2.4), Vector3(0.4, 2.3, -2.2)], [Vector3(3.0, 0.5, 1.8), Vector3(-0.6, 1.9, 2.9)], [Vector3(-1.8, 0.5, -1.0), Vector3(-3.3, 3.4, -2.8)], [Vector3(2.4, 0.5, 2.6), Vector3(3.3, 2.7, -2.4)], [Vector3(-2.6, 0.5, 0.6), Vector3(1.2, 0.8, 2.4)]]:
+	for q in [[Vector3(-3.2, 0.5, 2.4), Vector3(0.4, 2.3, -2.2)], [Vector3(3.0, 0.5, 1.8), Vector3(-0.6, 1.9, 2.9)], [Vector3(-1.8, 0.5, -1.0), Vector3(-3.3, 3.4, -2.8)], [Vector3(2.4, 0.5, 2.6), Vector3(3.3, 2.7, -2.4)], [Vector3(-0.9, 0.5, 1.1), Vector3(2.0, 0.8, 2.5)]]:
 		b.cyl("log", q[0], q[1], 0.10, 0.08, 7, {"col": c})
 	for k in 26:
 		var p := Vector3(b.rng.randf_range(-hx, hx), 0.5, b.rng.randf_range(-hz, hz))
@@ -503,13 +570,36 @@ func _figure() -> void:
 # ---------------- дорога ----------------
 func _road() -> void:
 	var b := w.zone("road", "")
-	# заборы напротив и по сторонам
-	w.fence(Vector2(-26, 25), Vector2(-7, 25), b)
-	w.fence(Vector2(14, 25), Vector2(27, 25), b)
-	w.fence(Vector2(-33, 17), Vector2(-14, 17), b, 1e9, false)
-	w.fence(Vector2(20, 17), Vector2(38, 17), b, 1e9, false)
+	# заборы вдоль дороги; у каждого соседа своя калитка
+	for i in HUTS.size():
+		var g := gate_at(i)
+		var r: Rect2 = LOTS[i]
+		w.fence(Vector2(r.position.x, g.y), Vector2(g.x - 0.66, g.y), b)
+		w.fence(Vector2(g.x + 0.66, g.y), Vector2(r.end.x, g.y), b)
+		for x in [-0.66, 0.66]:
+			b.cyl("log", Vector3(g.x + x, -0.2, g.y), Vector3(g.x + x, 1.75, g.y), 0.08, 0.07, 9, {"cap": "endgrain"})
+		hgates.append(_wicket(Vector3(g.x - 0.58, 0, g.y)))
+	# дальние края участков и конец прогулки
+	for q in [[Vector2(-33, 17), Vector2(-33, 2)], [Vector2(-33, 2), Vector2(-14, 2)], [Vector2(39, 1), Vector2(39, 17)], [Vector2(20, 1), Vector2(39, 1)], [Vector2(-26, 25), Vector2(-26, 38.5)],
+			[Vector2(-26, 38.5), Vector2(-7, 38.5)], [Vector2(-7, 37), Vector2(-7, 38.5)], [Vector2(27.5, 25), Vector2(27.5, 38.5)], [Vector2(14, 38.5), Vector2(27.5, 38.5)], [Vector2(14, 37), Vector2(14, 38.5)],
+			[Vector2(-34, 25), Vector2(-26, 25)], [Vector2(27.5, 25), Vector2(40, 25)]]:
+		w.fence(q[0], q[1], b)
+	# дальше дороги нет: завал из старых елей
+	for q in [[-33.6, 1.0], [39.6, -1.0]]:
+		var gx: float = q[0]
+		for k in 4:
+			var p := Vector3(gx + b.rng.randf_range(-0.5, 0.5), 0.25 + 0.36 * (k % 3), 16.6)
+			var t := Vector3(gx + b.rng.randf_range(-0.7, 0.7), 0.35 + 0.30 * ((k + 1) % 3), 25.4)
+			b.cyl("bark", p, t, 0.24, 0.16, 9, {"along": false, "cap": "endgrain"})
+			for j in 16:
+				var c0 := p.lerp(t, b.rng.randf_range(0.05, 0.97))
+				var a0 := b.rng.randf() * TAU
+				b.cyl("bark", c0, c0 + Vector3(cos(a0) * 0.8, absf(sin(a0)) * 0.9 + 0.1, b.rng.randf_range(0.1, 0.8)), 0.03, 0.006, 4, {"along": false})
+		w.col(Vector3(gx, 1.5, 21), Vector3(1.0, 6, 9.5))
 	# поваленная берёза и телега перегораживают дорогу
 	var gy := func(x: float, z: float) -> float: return w.ground(x, z)
+	var road := b
+	b = MeshBuilder.new(93)
 	var a := Vector3(-12.6, 0.42, 16.2)
 	var e := Vector3(-10.4, 0.62, 25.6)
 	b.cyl("birch", a, a.lerp(e, 0.5), 0.27, 0.22, 12, {"along": false, "cap": "endgrain"})
@@ -520,7 +610,9 @@ func _road() -> void:
 		var d := Vector3(cos(an), absf(sin(an)) * 0.9 + 0.1, 0.8) * b.rng.randf_range(0.5, 1.6)
 		b.cyl("bark", p, p + d * 0.6, 0.035, 0.018, 5, {"along": false})
 		b.cyl("bark", p + d * 0.6, p + d + Vector3(b.rng.randf_range(-0.3, 0.3), 0.2, 0.2), 0.018, 0.005, 4, {"along": false})
-	w.col(Vector3(-11.5, 1.5, 21), Vector3(0.6, 5, 9), Basis(Vector3.UP, 0.23))
+	birch = _mesh(b, w)
+	b = MeshBuilder.new(94)
+	road_cols.append(_wall(Vector3(-11.5, 1.5, 21), Vector3(0.6, 5, 9), Basis(Vector3.UP, 0.23)))
 	var c := Vector3(13.2, 0, 21.4)
 	var bs := Basis(Vector3.UP, 1.2) * Basis(Vector3.BACK, 0.10)
 	var P := func(x: float, y: float, z: float) -> Vector3: return c + bs * Vector3(x, y, z)
@@ -538,8 +630,13 @@ func _road() -> void:
 				b.beam("wood", P.call(wx, 0.48, s * 0.86), P.call(wx + cos(TAU * k / 8) * 0.46, 0.48 + sin(TAU * k / 8) * 0.46, s * 0.86), 0.035, 0.03, {"col": World.GREY * 0.8, "solid": false})
 			b.cyl("wood", P.call(wx, 0.48, s * 0.76), P.call(wx, 0.48, s * 0.95), 0.08, 0.07, 9, {"cap": "endgrain"})
 	b.blob("cloth", P.call(-0.3, 0.98, 0.0), Vector3(1.9, 0.45, 1.1), 0.7, Color(0.55, 0.45, 0.25), bs, 0.12, 20)
-	w.col(Vector3(14.6, 1.5, 21), Vector3(0.6, 5, 9))
-	w.col(c + Vector3(0, 0.7, 0), Vector3(3.0, 1.4, 1.8), Basis(Vector3.UP, 1.2))
+	cart = _mesh(b, w)
+	b = road
+	road_cols.append(_wall(Vector3(14.6, 1.5, 21), Vector3(0.6, 5, 9)))
+	road_cols.append(_wall(c + Vector3(0, 0.7, 0), Vector3(3.0, 1.4, 1.8), Basis(Vector3.UP, 1.2)))
+	free_cols.append(_wall(Vector3(-17.6, 0.5, 18.15), Vector3(9.8, 1.0, 0.7)))
+	free_cols.append(_wall(Vector3(10.0, 0.7, 23.75), Vector3(3.0, 1.4, 1.8)))
+	road_free(false)
 	# столбы вдоль дороги, провод к дому Нюры
 	for x in [-36.0, 34.0]:
 		var p := Vector3(x, gy.call(x, 18.4), 18.4)
@@ -548,6 +645,35 @@ func _road() -> void:
 	for k in 14:
 		var f := func(t: float) -> Vector3: return Vector3(-6.4, 7.0, 18.4).lerp(Vector3(3.0, 3.4, 28.7), t) - Vector3(0, 3.6 * t * (1.0 - t), 0)
 		b.cyl("soot", f.call(k / 14.0), f.call((k + 1) / 14.0), 0.008, 0.008, 3)
+
+
+func _wall(c: Vector3, s: Vector3, bs := Basis()) -> CollisionShape3D:
+	w.col(c, s, bs)
+	return w.body.get_child(-1)
+
+
+# на прогулке берёза и телега лежат на обочине
+func road_free(on: bool) -> void:
+	for c in road_cols: c.disabled = on
+	for c in free_cols: c.disabled = not on
+	birch.transform = Transform3D()
+	cart.transform = Transform3D()
+	if on:
+		var a := Vector3(-12.6, 0.0, 16.2)
+		var bs := Basis(Vector3.UP, -PI * 0.5 - 0.23)
+		birch.transform = Transform3D(bs, Vector3(-12.8, -0.12, 18.15) - bs * a)
+		bs = Basis(Vector3.UP, -1.2)
+		cart.transform = Transform3D(bs, Vector3(10.0, 0, 23.75) - bs * Vector3(13.2, 0, 21.4))
+
+
+# подготовить село к прогулке
+func roam() -> void:
+	road_free(true)
+	boards.visible = false
+	boards_off.visible = true
+	granny.visible = false
+	prints.visible = false
+	claws.visible = true
 
 
 # ---------------- следы ночного гостя ----------------
@@ -633,3 +759,11 @@ func lamp_level(v: float) -> void:
 	RenderingServer.global_shader_parameter_set("amb_d", Vector3(1.0, 0.50, 0.19) * 2.5 * v)
 	for m in wins: m.visible = v > 0.01
 	w.glow_set("glow_nlamp", "nura", Vector3(9.0, 4.2, 1.1) * v)
+
+
+# свеча в доме со ставнями
+func candle(v: float) -> void:
+	hlamp.visible = v > 0.01
+	hlamp.light_energy = 1.7 * v
+	RenderingServer.global_shader_parameter_set("amb_e", Vector3(1.0, 0.46, 0.15) * 2.0 * v)
+	w.glow_set("glow_candle", "hut1", Vector3(9.0, 4.0, 1.0) * v)

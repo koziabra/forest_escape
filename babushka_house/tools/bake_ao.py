@@ -9,6 +9,9 @@ R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 S = json.load(open(R + "/build/solids.json")); T = np.fromfile(R + "/build/tris.bin", np.float32).reshape(-1, 3, 3); VX = .0625
 VOL = {"house": ((-5.4, .30, -4.4), (174, 42, 186)), "banya": ((9.6, .10, -5.4), (94, 42, 72)), "nura": ((-.4, .2, 28.6), (125, 42, 110))}
 
+HUTS = [(-24., 8.5, 3.8, 3.1), (29.5, 8., 4.2, 3.3), (-15., 31.5, 3.7, 3.), (19.5, 31., 3.6, 3.)]      # как в village.gd: центр x, z, полуширина, полуглубина
+for i, (x, z, a, b) in enumerate(HUTS): VOL[f"hut{i}"] = ((x - a - .6, .2, z - b - .6), (int((2 * a + 1.2) / VX), 42, int((2 * b + 1.2) / VX)))
+
 @njit
 def raster(T, occ, mn, vx):
     for t in range(len(T)):
@@ -50,7 +53,7 @@ for name, (mn, d) in VOL.items():
     with open(f"{R}/baked/{name}_ao.bin", "wb") as f: f.write(struct.pack("<3i4f", *d, *mn, VX)); f.write((v * 255 + .5).astype(np.uint8).transpose(2, 1, 0).tobytes())
 
 # земля
-W, H, st, x0, z0 = 304, 440, .125, -16., -16.; g = np.array(S["ground"]).reshape(H, W)
+W, H, st, x0, z0 = 592, 440, .125, -34., -16.; g = np.array(S["ground"]).reshape(H, W)
 occ = np.zeros((W, 24, H), np.uint8); P = T.copy(); c = P.mean(1); ix = ((c[:, 0] - x0) / st).astype(int).clip(0, W - 1); iz = ((c[:, 2] - z0) / st).astype(int).clip(0, H - 1); P[:, :, 1] -= g[iz, ix][:, None]
 raster(P.astype(np.float32), occ, np.array([x0, .06, z0], np.float32), st)
 o = (occ * np.exp(-np.arange(24) * st / .7)[None, :, None]).sum(1).T; o = np.minimum(o / 2.0, 1)

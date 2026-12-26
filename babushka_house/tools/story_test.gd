@@ -50,10 +50,10 @@ func step(s: String, mx := 1500) -> void:
 		t += 1
 	var ok: bool = m.story.step == s
 	if not ok: fails += 1
-	print("OK  " if ok else "ОШИБКА  ", s, "" if ok else " (сейчас: %s)" % m.story.step, "  цель: ", h.goal_l.text)
+	print("OK  " if ok else "ОШИБКА  ", s, "" if ok else " (сейчас: %s)" % m.story.step)
 func press(txt: String, mx := 1500) -> void:
 	var t := 0
-	while not (h.act_btn.visible and h.act_btn.text.ends_with(txt)) and t < mx:
+	while not (h.act_btn.visible and h.act_name == txt) and t < mx:
 		await process_frame
 		t += 1
 	if t >= mx:
@@ -75,6 +75,7 @@ func _run() -> void:
 	for q in FROM:
 		if ar.has(q): part = q
 	m.story_from = FROM.get(part, "")
+	m.skip_menu = true
 	root.add_child(m)
 	current_scene = m
 	while not m.ready_done: await process_frame
@@ -188,8 +189,10 @@ func final() -> void:
 	await look(m.story.beast.eyes_pos(), 20)
 	await step("лицом к лицу"); await snap("x07_оно", 6); await snap("x08_бросок", 48); await snap("x08б_бросок", 12)
 	await step("конец"); await snap("x09_конец", 230)
-	await press("Начать сначала")
-	await fwait(20)
-	var again: bool = is_instance_valid(current_scene) and current_scene != m and current_scene.scene_file_path == "res://Main.tscn"
-	print("OK  игра началась заново" if again else "ОШИБКА  перезапуск")
+	await press("В меню")
+	for i in 60:
+		await fwait(10)
+		if is_instance_valid(current_scene) and current_scene != m and current_scene.menu: break
+	var again: bool = is_instance_valid(current_scene) and current_scene != m and current_scene.menu != null
+	print("OK  вернулись в меню" if again else "ОШИБКА  меню после конца")
 	if not again: fails += 1

@@ -27,6 +27,8 @@ const NDOOR := Vector3(1.5, 1.5, 29.0)
 const CHAIR := Vector3(5.0, 1.2, 33.05)
 var step := ""                             # текущая сцена (для проверок)
 var pressed := false
+var keep := false                          # запоминать, до какого места дошли
+const NURA_NOTE := "Если ты это читаешь — меня уже нет.\n\nОно приходит ночью. Стучит в дверь и зовёт ГОЛОСОМ РОДНЫХ.\nНе открывай. Кто бы ни звал.\n\nСвета оно боится. Свети на него — и оно замрёт.\n\n— Нюра"
 
 
 func setup(m: Node) -> void:
@@ -65,9 +67,9 @@ func act(txt: String, at: Vector3, r: float) -> void:
 
 
 # Кнопка без привязки к месту
-func act_any(txt: String) -> void:
+func act_any(txt: String, words := false) -> void:
 	pressed = false
-	h.action(txt)
+	h.action(txt, words)
 	while not pressed:
 		await get_tree().process_frame
 	h.action("")
@@ -264,7 +266,7 @@ func pull_door(dur: float) -> void:
 	p.auto_to = Vector2(-2.75, 2.75)
 	p.auto_v = 0.75
 	p.auto = true
-	get_tree().create_timer(dur * 0.62).timeout.connect(func(): p.body.release(0); p.body.release(1))
+	get_tree().create_timer(dur * 0.62, false).timeout.connect(func(): p.body.release(0); p.body.release(1))
 	await door_to(World.DOOR_OPEN, dur)
 	p.auto = false
 	lean(0.0, 0.0, 0.3)
@@ -299,11 +301,13 @@ func run() -> void:
 	if f == "":
 		await day()
 	if f in ["", "ночь"]:
+		mark("ночь")
 		if f != "":
 			w.door_set(World.DOOR_OPEN)
 			in_bed(2.0)
 		await night()
 	if f in ["", "ночь", "утро2"]:
+		mark("утро2")
 		if f == "утро2":
 			w.door_set(0.0)
 			w.bolt.position.x = 0.80
@@ -311,8 +315,16 @@ func run() -> void:
 			await blanket()
 		await second_day()
 	if f in ["", "ночь", "утро2", "вторая ночь"]:
+		mark("вторая ночь")
 		await second_night()
 	await finale()
+
+
+# запомнить место: в меню появится «Продолжить»
+func mark(f: String) -> void:
+	if keep:
+		Save.part = f
+		Save.write()
 
 
 func day() -> void:
@@ -324,10 +336,8 @@ func day() -> void:
 	await wait(2.2)
 	await h.fade(0.0, 3.0)
 	h.say("Наконец-то доехал. Вот он, бабушкин дом… Сколько лет я здесь не был.")
-	h.goal("Подойди к дому и открой дверь")
 	await act("Открыть дверь", DOOR, 1.9)
 	step = "вход"
-	h.goal("")
 	await guide(Vector2(-3.22, 4.62), Vector3(-3.1, 1.75, 4.0), 0.6)
 	await hand(1, func(): return knob(0.09))
 	a._one("door_open", DOOR, -4.0, 4.0)
@@ -335,7 +345,7 @@ func day() -> void:
 	p.auto_to = Vector2(-3.25, 4.22)
 	p.auto_v = 0.42
 	p.auto = true
-	get_tree().create_timer(1.15).timeout.connect(func(): p.body.release(1); lean(0.0, 0.0, 0.6))
+	get_tree().create_timer(1.15, false).timeout.connect(func(): p.body.release(1); lean(0.0, 0.0, 0.6))
 	await door_to(World.DOOR_OPEN, 1.7)
 	p.auto = false
 	p.frozen = false
@@ -350,8 +360,11 @@ func day() -> void:
 		"спальня": [func(): return flat(BED) < 2.4, "Здесь и лягу. Кровать та же, что в детстве."],
 	}
 	var next_say := 0.0
+	var spent := 0.0
 	while not todo.is_empty():
-		h.goal("Осмотри дом: " + ", ".join(todo.keys()))
+		spent += get_process_delta_time()      # побродил достаточно — день идёт к вечеру
+		if (spent > 80.0 and todo.size() <= 1) or (spent > 150.0 and todo.size() <= 2):
+			break
 		next_say -= get_process_delta_time()
 		for k in todo.keys():
 			if next_say <= 0.0 and todo[k][0].call():
@@ -360,7 +373,6 @@ func day() -> void:
 				next_say = 3.0
 				break
 		await get_tree().process_frame
-	h.goal("")
 	await wait(4.5)
 
 	# ---------- ПОЗДНИЙ ВЕЧЕР ----------
@@ -373,10 +385,8 @@ func day() -> void:
 	p.frozen = false
 	await h.fade(0.0, 2.2)
 	h.say("Уже за полночь. Глаза слипаются. Пора спать.")
-	h.goal("Ложись спать в спальне")
 	await act("Лечь спать", BED, 1.9)
 	step = "лёг"
-	h.goal("")
 	await lie_down()
 	h.say("Как же здесь тихо…", 2.5)
 	await wait(3.5)
@@ -405,7 +415,6 @@ func night() -> void:
 	step = "на кухню"
 	await get_up()
 	w.barrier.disabled = false
-	h.goal("Иди на кухню")
 	p.speed_k = 0.8
 	var nx := 5.0
 	while not (p.global_position.x < -1.35 and p.global_position.z < 1.1):
@@ -417,7 +426,6 @@ func night() -> void:
 
 	# ---------- КУХНЯ ----------
 	step = "кухня"
-	h.goal("")
 	w.pan.visible = true
 	a._one("dish3", w.pan.position, 1.0, 5.0)
 	var roll := create_tween().set_parallel()
@@ -425,9 +433,8 @@ func night() -> void:
 	roll.tween_property(w.pan, "position:x", w.pan.position.x - 0.55, 2.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	roll.tween_property(w.pan, "rotation:x", TAU * 0.8, 2.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	await wait(2.8)
-	h.say("Никого. Только кастрюля на полу.")
+	h.say("Никого. Только кастрюля на полу… И дедов фонарь на столе.")
 	await wait(1.6)
-	h.goal("Возьми фонарь со стола")
 	await act("Взять фонарь", TORCH, 1.7)
 	await guide(Vector2(-3.72, -0.72), w.torch_prop.global_position, 0.5)
 	lean(0.38, 0.05, 0.45)
@@ -439,7 +446,6 @@ func night() -> void:
 	lean(0.0, 0.0, 0.6)
 	p.frozen = false
 	sound("click", -18.0)
-	h.goal("")
 
 	# ---------- ГЛАЗА ----------
 	step = "оглянись"
@@ -454,7 +460,6 @@ func night() -> void:
 	a.heart_db = -14.0
 	await wait(1.6)
 	h.say("Сквозняк… Входная дверь. Я забыл её закрыть.")
-	h.goal("Оглянись на входную дверь")
 	var seen := 0.0
 	while seen < 0.4:
 		seen = seen + get_process_delta_time() if p.sees(beast.eyes_pos(), 0.90) else 0.0
@@ -469,7 +474,6 @@ func night() -> void:
 	await wait(1.8)
 	p.has_torch = true
 	h.torch_state(false, true)
-	h.goal("Включи фонарь" if DisplayServer.is_touchscreen_available() else "Включи фонарь — клавиша F")
 	await until(func(): return p.on and p.sees(beast.eyes_pos() - Vector3(0, 0.5, 0), 0.90))
 
 	# ---------- ОНО СТОИТ И СМОТРИТ ----------
@@ -480,24 +484,19 @@ func night() -> void:
 	create_tween().tween_property(p.body, "guard", 1.0, 0.45).set_delay(0.25)      # заслоняется рукой
 	zoom(38.0, 0.35)
 	a.heart_db = -3.0
-	h.goal("")
 	await wait(2.4)
 	h.say("Высокое… чёрное… Оно стоит и смотрит прямо на меня.", 3.6)
 	await wait(2.6)
 	sound("breath", -10.0)
-	h.goal("Закрой входную дверь!")
 	zoom(68.0, 1.6)
 	create_tween().tween_property(p.body, "guard", 0.0, 0.9).set_delay(1.4)
 	p.speed_k = 0.9
 	await act("Закрыть дверь", DOOR, 1.8)
 	step = "дверь"
-	h.goal("")
 	await shut_door()
 	h.say("Замок! Быстрее!", 2.2)
-	h.goal("Запри дверь на замок")
 	await act("Запереть на замок", DOOR, 2.2)
 	step = "заперто"
-	h.goal("")
 	await slide_bolt(0.80)
 	await wait(2.6)
 	# тяжёлые шаги по крыльцу — и тишина
@@ -508,11 +507,9 @@ func night() -> void:
 	h.say("Оно за дверью…", 2.6)
 	await wait(3.2)
 	h.say("Тихо. Лечь под одеяло. Не шевелиться.", 3.6)
-	h.goal("Вернись в кровать")
 	await act("Лечь в кровать", BED, 1.9)
 
 	step = "кровать"
-	h.goal("")
 	if p.on:
 		p.toggle()
 	p.has_torch = false
@@ -560,11 +557,8 @@ func second_day() -> void:
 	await wait(1.6)
 	await act_any("Встать")
 	step = "к двери"
-	h.goal("")
 	await get_up()
-	h.goal("Проверь входную дверь")
 	await act("Отодвинуть засов", DOOR, 2.0)
-	h.goal("")
 	await slide_bolt(0.64)
 	p.frozen = true
 	await pull_door(1.5)
@@ -582,11 +576,9 @@ func second_day() -> void:
 	p.body.release(1)
 	await lean(0.0, 0.0, 0.6)
 	p.frozen = false
-	h.goal("Выйди на улицу")
 	await until(func(): return p.global_position.z > 4.6)
 	step = "следы"
 	h.say("Следы босых ног… Они ведут через дорогу, к дому тёти Нюры.", 4.0)
-	h.goal("Иди по следам к дому тёти Нюры")
 	await act("Открыть калитку", Vector3(-1.0, 1.0, 17.0), 1.7)
 	step = "калитка"
 	await open_gate()
@@ -603,9 +595,7 @@ func second_day() -> void:
 
 	# ---------- ДОМ ТЁТИ НЮРЫ ----------
 	step = "соседка"
-	h.goal("Постучи к тёте Нюре")
 	await act("Постучать", NDOOR, 1.9)
-	h.goal("")
 	await guide(Vector2(1.62, 28.25), Vector3(1.4, 1.7, 29.0), 0.6)
 	var kn := {"z": 0.0}
 	var at := func(): return v.ndoor.node.global_transform * Vector3(0.52, 1.36, -0.05 - kn.z)
@@ -624,17 +614,14 @@ func second_day() -> void:
 	await swing(v.ndoor, Village.DOOR_OPEN, 2.6)
 	p.frozen = false
 	h.say("Не заперто…", 2.2)
-	h.goal("Зайди в дом")
 	await until(func(): return p.global_position.z > 30.2)
 	step = "у Нюры"
-	h.goal("Осмотрись")
 	h.say("Никого. Чай на столе ещё тёплый.", 3.0)
 	var pics := Vector3(4.3, 2.1, 34.9)
 	var said := false
 	pressed = false
 	var np := v.note.global_position
 	# записка на столе; по пути можно заметить портреты
-	get_tree().create_timer(4.0).timeout.connect(func(): h.goal("Осмотри стол"))
 	while true:
 		if not said and p.sees(pics + Vector3(0, 0, -0.1), 0.93) and flat(pics) < 3.4:
 			said = true
@@ -645,7 +632,6 @@ func second_day() -> void:
 		await get_tree().process_frame
 	await act("Прочитать записку", np, 1.8)
 	step = "записка"
-	h.goal("")
 	await read_note()
 	step = "прочитал"
 	h.say("Голосом родных?.. Что за бред. Где же сама тётя Нюра?", 3.8)
@@ -653,12 +639,11 @@ func second_day() -> void:
 	h.say("Автобус только завтра. Придётся ночевать здесь ещё раз.", 3.6)
 	await wait(3.6)
 	p.frozen = true
-	await h.fade(1.0, 2.0, "Вторая ночь", "Боится только света")
+	await h.fade(1.0, 2.0, "Вторая ночь")
 	await wait(2.0)
 
 
 func open_gate() -> void:
-	h.goal("")
 	await guide(Vector2(-0.85, 16.30), Vector3(-0.6, 1.1, 17.0), 0.6)
 	lean(0.15, 0.03, 0.4)
 	await hand(1, func(): return v.gate.node.global_transform * Vector3(1.03, 1.02, -0.05))
@@ -667,7 +652,7 @@ func open_gate() -> void:
 	p.auto_to = Vector2(-0.45, 15.75)
 	p.auto_v = 0.65
 	p.auto = true
-	get_tree().create_timer(1.1).timeout.connect(func(): p.body.release(1))
+	get_tree().create_timer(1.1, false).timeout.connect(func(): p.body.release(1))
 	await swing(v.gate, Village.GATE_OPEN, 1.7)
 	p.auto = false
 	p.frozen = false
@@ -692,7 +677,7 @@ func read_note() -> void:
 	var tw := create_tween()
 	tw.tween_method(func(x: float): k.v = x; move.call(), 0.0, 1.0, 0.8)
 	await tw.finished
-	h.paper("Если ты это читаешь — меня уже нет.\n\nОно приходит ночью. Стучит в дверь и зовёт ГОЛОСОМ РОДНЫХ.\nНе открывай. Кто бы ни звал.\n\nСвета оно боится. Свети на него — и оно замрёт.\n\n— Нюра")
+	h.paper(NURA_NOTE)
 	pressed = false
 	h.action("Положить записку")
 	while not pressed:
@@ -731,7 +716,6 @@ func bang(pw := 1.0) -> void:
 
 func second_night() -> void:
 	step = "вторая ночь"
-	h.goal("")
 	main.set_tod("night")
 	a.quiet = true
 	w.door_set(0.0)
@@ -762,16 +746,13 @@ func second_night() -> void:
 	step = "к голосу"
 	await get_up()
 	p.speed_k = 0.8
-	h.goal("Подойди к двери, но НЕ открывай")
 	await until(func(): return p.global_position.x < -1.6 and p.global_position.z > 1.5)
 	a.heart_db = -14.0
 	a._one("voice2", DOOR, 4.0, 6.0)
 	h.voice("— Открой, внучек. Я же вижу тебя.", 4.6)
 	await wait(4.0)
-	h.goal("Прислушайся")
 	await act("Прислушаться", DOOR, 2.0)
 	step = "прислушался"
-	h.goal("")
 	await guide(Vector2(-3.25, 3.20), Vector3(-3.42, 1.95, 4.0), 0.7)
 	lean(0.20, 0.06, 0.8)
 	await hand(0, func(): return w.door.global_transform * Vector3(0.36, 1.40, -0.03), "flat")
@@ -821,10 +802,8 @@ func in_the_house() -> void:
 	v.lamp_level(1.0)
 	await wait(4.8)
 	h.say("В окне у тёти Нюры горит свет! Бежать туда!", 3.0)
-	h.goal("Открой дверь и беги к тёте Нюре!")
 	await act("Открыть дверь", DOOR, 2.1)
 	step = "бегство"
-	h.goal("")
 	await slide_bolt(0.64)
 	a._one("growl1", KITCHEN, 4.0, 6.0)
 	p.frozen = true
@@ -872,7 +851,6 @@ func route_pos(s: float) -> Vector2:
 func chase() -> void:
 	while true:
 		step = "погоня"
-		h.goal("Беги! Если оно близко — обернись и посвети на него")
 		h.say("Бежать!", 1.6)
 		beast.visible = true
 		beast.veil(1.0, 0.0)
@@ -895,18 +873,17 @@ func chase() -> void:
 		# догнало
 		step = "поймало"
 		p.frozen = true
-		h.goal("")
 		beast.shiver = 0.0
 		turn_to(beast.eyes_pos(), 0.18)
 		create_tween().tween_property(p.body, "guard", 1.0, 0.15)
 		sound("scream", 2.0)
 		p.shake = 1.4
 		await wait(0.5)
-		await h.fade(1.0, 0.08, "Оно догнало тебя", "Свет фонаря его останавливает")
+		await h.fade(1.0, 0.08, "Оно догнало тебя")
 		p.body.guard = 0.0
 		a.heart_db = -20.0
 		await wait(1.0)
-		await act_any("Попробовать ещё раз")
+		await act_any("Попробовать ещё раз", true)
 		w.door_set(World.DOOR_OPEN)
 		p.place(Vector3(-3.3, World.F0 + 0.02, 3.4), PI)
 		p.set_torch(true)
@@ -933,7 +910,7 @@ func _process(dt: float) -> void:
 			sound("click", -8.0)
 			if beast_s < 60.0:
 				h.say("Батарейки садятся!", 1.6)
-			get_tree().create_timer(0.8).timeout.connect(func():
+			get_tree().create_timer(0.8, false).timeout.connect(func():
 				if step == "погоня" and not p.on:
 					p.set_torch(true))
 		return
@@ -976,7 +953,6 @@ func finale() -> void:
 		v.lamp_level(1.0)
 		await h.fade(0.0, 0.5)
 	step = "спасся"
-	h.goal("")
 	v.granny.visible = true
 	p.speed_k = 1.0
 	await guide(Vector2(1.85, 30.55), Vector3(1.9, 1.7, 33.0), 0.9)
@@ -1018,10 +994,8 @@ func finale() -> void:
 	step = "Нюра"
 	p.speed_k = 0.7
 	h.say("Тётя Нюра! Там, за дверью… Тётя Нюра?", 3.4)
-	h.goal("Подойди к тёте Нюре")
 	await until(func(): return flat(CHAIR) < 2.0)
 	step = "голос"
-	h.goal("")
 	p.frozen = true
 	turn_to(CHAIR, 0.9)
 	await wait(1.0)
@@ -1045,10 +1019,8 @@ func finale() -> void:
 	await wait(2.4)
 	a._one("creak5", CHAIR, 0.0, 4.0)
 	h.torch_state(false, true)
-	h.goal("Включи фонарь" if DisplayServer.is_touchscreen_available() else "Включи фонарь — клавиша F")
 	await until(func(): return p.on)
 	step = "пусто"
-	h.goal("")
 	h.say("Её нет…", 2.0)
 	# оно за спиной
 	new_beast()
@@ -1061,13 +1033,11 @@ func finale() -> void:
 	a._one("voice5", beast.global_position + Vector3(0, 1.4, 0), 7.0, 5.0)
 	h.voice("— Вот и умница. Теперь мы вдвоём.", 6.0)
 	await wait(1.2)
-	h.goal("Обернись")
 	var left := 7.0
 	while left > 0.0 and not p.sees(beast.eyes_pos(), 0.80):
 		left -= get_process_delta_time()
 		await get_tree().process_frame
 	step = "лицом к лицу"
-	h.goal("")
 	if not p.on:
 		p.set_torch(true)
 	turn_to(beast.eyes_pos(), 0.22)
@@ -1099,7 +1069,11 @@ func finale() -> void:
 	await wait(2.6)
 	await h.fade(1.0, 0.1, "Конец", "Утром в доме тёти Нюры никого не нашли.\nДверь была заперта изнутри.")
 	await wait(2.0)
-	await act_any("Начать сначала")
+	if keep:      # открыта прогулка по селу
+		Save.done = true
+		Save.part = ""
+		Save.write()
+	await act_any("В меню", true)
 	get_tree().reload_current_scene()
 
 

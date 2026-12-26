@@ -43,9 +43,11 @@ var pendulum: MeshInstance3D
 var village: Village
 var trim := BLUEP                # краска наличников
 var log_c := Color.WHITE         # оттенок брёвен
+var xf := Transform3D()          # куда ставится то, что сейчас строим (соседские дома слегка повёрнуты)
 var paths: Array = [[Vector2(-1, 16.5), Vector2(-1.6, 12)], [Vector2(-1.6, 12), Vector2(-3.4, 7)], [Vector2(-2.6, 9), Vector2(7, 3.5)], [Vector2(7, 3.5), Vector2(11, -0.8)],
 	[Vector2(0.5, 9.0), Vector2(4.3, 9.6)], [Vector2(-3.6, 7), Vector2(-7.5, 5)], [Vector2(-7.5, 5), Vector2(-9.6, -7.6)], [Vector2(-50, 20.5), Vector2(60, 21.5)], [Vector2(-1, 16.5), Vector2(-1, 21)],
 	[Vector2(-1, 21), Vector2(1.5, 25)], [Vector2(1.5, 25), Vector2(1.5, 28.6)]]
+	# тропинки к соседям: [от дороги, до крыльца] — добавляются в build()
 const MOON := Vector3(0.42, 0.56, -1.0)
 const SUN := Vector3(0.62, 0.42, 1.0)
 
@@ -126,7 +128,7 @@ func mat(n: String, v: String) -> Material:
 	return m
 
 func _apply_vol(m: ShaderMaterial, v: String) -> void:
-	m.set_shader_parameter("vol_d", 1.0 if v == "nura" else 0.0)
+	m.set_shader_parameter("vol_d", 1.0 if v == "nura" else (2.0 if v.begins_with("hut") else 0.0))
 	if vol.has(v):
 		m.set_shader_parameter("vol_on", 1.0)
 		m.set_shader_parameter("vol_tex", vol[v][0])
@@ -172,7 +174,7 @@ func _apply_gao(m: ShaderMaterial) -> void:
 
 func zone(n: String, v: String) -> MeshBuilder:
 	if not zones.has(n):
-		zones[n] = [MeshBuilder.new(hash(n)), v]
+		zones[n] = [MeshBuilder.new(hash(n)), v, xf]
 	return zones[n][0]
 
 func col(c: Vector3, s: Vector3, b := Basis.IDENTITY) -> void:
@@ -180,7 +182,7 @@ func col(c: Vector3, s: Vector3, b := Basis.IDENTITY) -> void:
 	var bs := BoxShape3D.new()
 	bs.size = s
 	cs.shape = bs
-	cs.transform = Transform3D(b, c)
+	cs.transform = xf * Transform3D(b, c)
 	body.add_child(cs)
 
 # ---------------- сборка ----------------
@@ -192,6 +194,10 @@ func build() -> void:
 	_load_vol("banya_ao")
 	_load_vol("nura")
 	_load_vol("nura_ao")
+	for i in Village.HUTS.size():
+		_load_vol("hut%d" % i)
+		_load_vol("hut%d_ao" % i)
+		paths.append([Village.gate_at(i), Village.porch_at(i)])
 	_load_gao()
 	body = StaticBody3D.new()
 	add_child(body)
@@ -218,6 +224,10 @@ func build() -> void:
 		if z == "nura_int":
 			mi.layers = 2
 			mi.visibility_range_end = 46.0
+		if z.begins_with("hut") and z.ends_with("_int"):
+			mi.layers = 2
+			mi.visibility_range_end = 34.0
+		mi.transform = zones[z][2]
 		add_child(mi)
 	_grass()
 	_leaves()
@@ -276,7 +286,7 @@ func _environment() -> void:
 
 func omni(p: Vector3, c: Color, e: float, r: float, sh := true) -> OmniLight3D:
 	var l := OmniLight3D.new()
-	l.position = p
+	l.position = xf * p
 	l.light_color = c
 	l.light_energy = e
 	l.omni_range = r
@@ -291,6 +301,24 @@ func omni(p: Vector3, c: Color, e: float, r: float, sh := true) -> OmniLight3D:
 	add_child(l)
 	return l
 
+# номер соседского дома, внутри которого точка (или -1); с крыльцом — если porch
+static func hut_in(p: Vector2, grow := 0.0, porch := false) -> int:
+	for i in Village.HUTS.size():
+		var h: Array = Village.HUTS[i]
+		var q := (p - h[0] as Vector2).rotated(h[1])
+		if absf(q.x) < h[2] - 0.12 + grow and absf(q.y) < h[3] - 0.12 + grow:
+			return i
+		if porch and absf(q.x + h[2] - 1.1) < 0.9 and q.y > 0.0 and q.y < h[3] + 1.5:
+			return i
+	return -1
+
+# под крышей ли точка (сгоревший дом — без крыши)
+static func indoor(p: Vector2) -> bool:
+	if HOUSE.has_point(p) or BANYA.has_point(p) or NURA.has_point(p):
+		return true
+	var i := hut_in(p)
+	return i >= 0 and i != 3
+
 func _dist_rect(r: Rect2, p: Vector2) -> float:
 	return Vector2(maxf(maxf(r.position.x - p.x, p.x - r.end.x), 0), maxf(maxf(r.position.y - p.y, p.y - r.end.y), 0)).length()
 
@@ -299,6 +327,7 @@ func ground(x: float, z: float) -> float:
 	var k := smoothstep(0.8, 5.0, minf(_dist_rect(HOUSE.grow(0.5).merge(Rect2(-4.6, 4, 2.4, 3)), p), _dist_rect(BANYA.grow(0.6), p)))
 	if z > 24.0 or x < -15.0 or x > 21.0:
 		k = minf(k, smoothstep(0.5, 5.0, Village.lot_d(p)))
+		k = minf(k, smoothstep(2.7, 7.5, Village.hut_d(p)))      # у соседских крылец ровно
 	var out := smoothstep(0.0, 14.0, _dist_rect(YARD, p))
 	return ((sin(x * 0.31) * cos(z * 0.27) * 0.13 + sin(x * 0.9 + z * 0.7) * 0.035) + out * (sin(x * 0.11 + 1.0) * cos(z * 0.13) * 1.1 + 0.4)) * k * (1.0 - smoothstep(16.5, 19.0, z) * (1.0 - smoothstep(24.0, 28.0, z)) * 0.9)
 
@@ -1482,9 +1511,11 @@ func _grass() -> void:
 	_apply_gao(m)
 	var mesh := g.build(func(_m): return m)
 	var cells := {}
-	for i in 19000:
+	for i in 24000:
 		var p := Vector2(rng.randf_range(-24, 30), rng.randf_range(-22, 25))
-		if i >= 15000:      # за дорогой
+		if i >= 19000:      # участки соседей
+			p = Vector2(rng.randf_range(-33, -14), rng.randf_range(2, 17)) if i % 2 else Vector2(rng.randf_range(20, 39), rng.randf_range(1, 17))
+		elif i >= 15000:      # за дорогой
 			p = Vector2(rng.randf_range(-22, 25), rng.randf_range(24.4, 38))
 		var inside := YARD.has_point(p)
 		if not inside and rng.randf() < 0.35:
@@ -1587,7 +1618,7 @@ func _forest() -> void:
 		tries += 1
 		var p := Vector2(rng.randf_range(-42, 48), rng.randf_range(-40, 38))
 		var d := _dist_rect(YARD, p)
-		if d < 1.8 or absf(p.y - 21.0) < 4.6 or Village.lot_d(p) < 3.2 or Rect2(-7.5, 24, 22, 14.5).has_point(p) or Village.front(p) or (d > 14 and rng.randf() < 0.55):
+		if d < 1.8 or absf(p.y - 21.0) < 4.6 or Village.lot_d(p) < 3.2 or Rect2(-7.5, 24, 22, 14.5).has_point(p) or Village.front(p) or path_d(p) < 1.0 or (d > 14 and rng.randf() < 0.55):
 			continue
 		var ok := true
 		for q in placed:
@@ -1597,8 +1628,12 @@ func _forest() -> void:
 		if not ok:
 			continue
 		placed.append(p)
+		if Village.in_lot(p):      # там гуляют: сквозь ствол не пройти
+			col(Vector3(p.x, 2.0, p.y), Vector3(0.42, 5.0, 0.42))
 		var s := rng.randf_range(0.75, 1.25)
 		groups[rng.randi() % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.15), s)), Vector3(p.x, ground(p.x, p.y) - 0.1, p.y)))
+	for q in [[-37.5, 18.5], [-38.5, 22.0], [-37.0, 24.6], [-41.5, 20.0], [-42.5, 23.8], [-43.5, 17.6], [43.6, 17.8], [44.4, 21.3], [43.0, 24.4], [47.0, 19.6], [48.0, 23.2]]:      # дорога кончается в лесу
+		groups[int(absf(q[0])) % 3].append(Transform3D(Basis(Vector3.UP, q[1]), Vector3(q[0], ground(q[0], q[1]) - 0.1, q[1])))
 	for i in 3:
 		var me := _spruce_mesh(40 + i, hs[i])
 		var cells := {}

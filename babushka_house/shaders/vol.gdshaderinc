@@ -7,7 +7,8 @@ global uniform vec3 amb_a;
 global uniform vec3 amb_b;
 global uniform vec3 amb_c;
 global uniform vec3 amb_d;       // лампа в соседском доме
-uniform float vol_d = 0.0;
+global uniform vec3 amb_e;       // свеча в доме со ставнями
+uniform float vol_d = 0.0;       // чья лампа: 0 — бабушкина, 1 — тёти Нюры, 2 — свеча
 global uniform float hq;          // 1 — красивые отражения, 0 — слабый телефон
 uniform sampler3D vol_tex : filter_linear, repeat_disable, hint_default_black;
 uniform vec3 vol_min = vec3(0.0);
@@ -30,7 +31,7 @@ vec3 baked_at(vec3 wp, vec3 n, float push) {
 	float r = pow(max(v.r, 0.0), in_pow);
 	v *= v;
 	float dirk = 0.86 + 0.14 * n.y;
-	vec3 inside = amb_in * r * dirk + (mix(amb_a, amb_d, vol_d) * v.g + amb_b * v.b + amb_c * v.a) * dirk;
+	vec3 inside = amb_in * r * dirk + ((vol_d > 1.5 ? amb_e : mix(amb_a, amb_d, vol_d)) * v.g + amb_b * v.b + amb_c * v.a) * dirk;
 	return mix(amb_sky * open_sky, inside, k);
 }
 vec3 baked_light(vec3 wp, vec3 wn) { return baked_at(wp, wn, 0.11); }
