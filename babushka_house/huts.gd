@@ -140,7 +140,7 @@ func _paper(i: int, p: Vector3, a: float) -> void:
 	v.papers.append([m, NOTES[i]])
 
 
-# надпись, процарапанная ножом: al — вдоль строки, nn — от стены
+# надпись, бурой краской: al — вдоль строки, nn — от стены
 func _scrawl(b: MeshBuilder, txt: String, p: Vector3, al: Vector3, nn: Vector3, h: float, wd: float) -> void:
 	var x := 0.0
 	for ch in txt:
@@ -151,7 +151,7 @@ func _scrawl(b: MeshBuilder, txt: String, p: Vector3, al: Vector3, nn: Vector3, 
 				var j := func() -> float: return b.rng.randf_range(-0.045, 0.045)
 				var a: Vector3 = p + al * (x + (s[0] + j.call() + tl * s[1]) * wd) + Vector3.UP * ((s[1] + j.call() + jy) * h) + nn * 0.004
 				var e: Vector3 = p + al * (x + (s[2] + j.call() + tl * s[3]) * wd) + Vector3.UP * ((s[3] + j.call() + jy) * h) + nn * 0.004
-				b.beam("cloth", a, e, 0.015, 0.005, {"solid": false, "bev": 0.0, "col": Color(0.95, 0.88, 0.74)})
+				b.beam("plaster", a, e, 0.024, 0.005, {"solid": false, "bev": 0.0, "col": Color(0.10, 0.018, 0.012)})
 		x += wd * 1.42
 
 
@@ -169,7 +169,7 @@ func _boarded(b: MeshBuilder, hx: float, hz: float, y: float) -> void:
 	_scrawl(b, "ОТКРЫВАЙ", Vector3(-1.32, y + 0.86, -iz), Vector3.RIGHT, Vector3.BACK, 0.36, 0.165)
 	for k in 47:      # зарубки: дни
 		var z := 0.0 + (k % 16) * 0.05 + (k % 16) / 5 * 0.03
-		b.beam("cloth", Vector3(0.838, y + 1.62 - (k / 16) * 0.2, z), Vector3(0.838, y + 1.75 - (k / 16) * 0.2, z + b.rng.randf_range(-0.01, 0.01)), 0.006, 0.004, {"solid": false, "bev": 0.0})
+		b.beam("plaster", Vector3(0.838, y + 1.62 - (k / 16) * 0.2, z), Vector3(0.838, y + 1.75 - (k / 16) * 0.2, z + b.rng.randf_range(-0.01, 0.01)), 0.009, 0.004, {"solid": false, "bev": 0.0, "col": Color(0.10, 0.018, 0.012)})
 	# стол опрокинут и придвинут к окну, стул сломан
 	var tb := Basis(Vector3.RIGHT, -PI * 0.5 + 0.12)
 	var t := Vector3(-0.75, y + 0.43, iz - 0.40)
