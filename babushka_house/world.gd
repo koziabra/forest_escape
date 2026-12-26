@@ -19,6 +19,10 @@ var zones := {}             # имя -> [MeshBuilder, объём]
 var mats := {}
 var tex_cache := {}
 var vol := {}
+var gao: ImageTexture        # тени на земле
+var gao_r := Vector4(0, 0, 1, 1)
+var shafts: Array = []       # лучи из окон: [узел, сторона света]
+var shaft_mat: ShaderMaterial
 var lamp: OmniLight3D
 var porch: OmniLight3D
 var ember: OmniLight3D
@@ -61,11 +65,11 @@ const DEFS := {
 	"wallpaper2": ["wallpaper", "wallpaper_n", Color(0.62, 0.74, 0.70), 1.0, 1.0, 1.0, 0.0, false],
 	"slate": ["slate", "slate_n", Color(0.85, 0.85, 0.85), 1.0, 1.0, 0.7, 0.0, true],
 	"brick": ["brick", "brick_n", Color.WHITE, 1.4, 1.0, 0.8, 0.0, false],
-	"cloth": ["cloth", "cloth_n", Color.WHITE, 1.0, 1.0, 0.4, 0.0, true],
+	"cloth": ["cloth", "cloth_n", Color.WHITE, 0.7, 1.0, 0.4, 0.0, true],
 	"oilcloth": ["oilcloth", "oilcloth_n", Color(0.85, 0.82, 0.78), 0.8, 1.0, 0.5, 0.0, true],
 	"carpet": ["carpet", "carpet_n", Color(0.95, 0.9, 0.85), 1.0, 1.0, 0.6, 0.0, true],
 	"metal": ["metal", "metal_n", Color.WHITE, 1.0, 1.0, 0.4, 0.55, true],
-	"enamel": ["enamel", "enamel_n", Color.WHITE, 1.0, 1.0, 0.3, 0.0, true],
+	"enamel": ["enamel", "enamel_n", Color(0.74, 0.73, 0.70), 1.0, 1.0, 0.3, 0.0, true],
 	"soot": ["plaster", "plaster_n", Color(0.05, 0.045, 0.04), 1.2, 1.0, 0.5, 0.0, true],
 	"bark": ["bark", "bark_n", Color(1.1, 1.05, 1.0), 1.4, 1.0, 0.3, 0.0, false],
 	"birch": ["birch", "birch_n", Color(0.85, 0.85, 0.85), 1.0, 1.0, 0.3, 0.0, false],
@@ -74,6 +78,9 @@ const DEFS := {
 	"photos": ["photos", "", Color(0.9, 0.9, 0.9), 0.0, 1.0, 0.3, 0.0, false],
 	"icon": ["icon_holy", "icon_holy_n", Color(0.8, 0.75, 0.7), 1.0, 1.0, 0.4, 0.2, false],
 }
+
+# насколько поверхность отражает комнату
+const GLOSS := {"floor": 0.9, "furn": 0.55, "enamel": 1.0, "metal": 1.2, "oilcloth": 1.0, "photos": 0.5, "icon": 0.8, "paint": 0.7}
 
 func mat(n: String, v: String) -> Material:
 	var key := n + "|" + v
@@ -106,6 +113,8 @@ func mat(n: String, v: String) -> Material:
 		m.set_shader_parameter("cg", 1.8 if n == "cloth" else 1.0)
 		m.set_shader_parameter("spec", 0.08 if n in ["bark", "birch"] else (0.25 if n in ["log", "cloth", "slate"] else 0.45))
 		m.set_shader_parameter("grime_tex", tex("grime"))
+	if n in GLOSS:
+		m.set_shader_parameter("gloss", GLOSS[n])
 	_apply_vol(m, v)
 	mats[key] = m
 	return m
@@ -116,6 +125,11 @@ func _apply_vol(m: ShaderMaterial, v: String) -> void:
 		m.set_shader_parameter("vol_tex", vol[v][0])
 		m.set_shader_parameter("vol_min", vol[v][1])
 		m.set_shader_parameter("vol_size", vol[v][2])
+	if vol.has(v + "_ao"):
+		m.set_shader_parameter("ao_on", 1.0)
+		m.set_shader_parameter("ao_tex", vol[v + "_ao"][0])
+		m.set_shader_parameter("ao_min", vol[v + "_ao"][1])
+		m.set_shader_parameter("ao_size", vol[v + "_ao"][2])
 
 func _load_vol(v: String) -> void:
 	var p := "res://baked/%s.bin" % v
@@ -125,12 +139,29 @@ func _load_vol(v: String) -> void:
 	var d := Vector3i(f.get_32(), f.get_32(), f.get_32())
 	var mn := Vector3(f.get_float(), f.get_float(), f.get_float())
 	var vx := f.get_float()
+	var one := v.ends_with("_ao")      # тени — один канал, свет — четыре
+	var fmt := Image.FORMAT_R8 if one else Image.FORMAT_RGBA8
 	var im: Array[Image] = []
 	for z in d.z:
-		im.append(Image.create_from_data(d.x, d.y, false, Image.FORMAT_RGBA8, f.get_buffer(d.x * d.y * 4)))
+		im.append(Image.create_from_data(d.x, d.y, false, fmt, f.get_buffer(d.x * d.y * (1 if one else 4))))
 	var t := ImageTexture3D.new()
-	t.create(Image.FORMAT_RGBA8, d.x, d.y, d.z, false, im)
+	t.create(fmt, d.x, d.y, d.z, false, im)
 	vol[v] = [t, mn, Vector3(d) * vx]
+
+# тени на земле вокруг домов, колодца, забора
+func _load_gao() -> void:
+	if not FileAccess.file_exists("res://baked/ground_ao.bin"):
+		return
+	var f := FileAccess.open("res://baked/ground_ao.bin", FileAccess.READ)
+	var w := f.get_32()
+	var h := f.get_32()
+	gao_r = Vector4(f.get_float(), f.get_float(), f.get_float(), f.get_float())
+	gao = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_R8, f.get_buffer(w * h)))
+
+func _apply_gao(m: ShaderMaterial) -> void:
+	if gao:
+		m.set_shader_parameter("gao", gao)
+		m.set_shader_parameter("gao_r", gao_r)
 
 func zone(n: String, v: String) -> MeshBuilder:
 	if not zones.has(n):
@@ -150,6 +181,9 @@ func build() -> void:
 	rng.seed = 20
 	_load_vol("house")
 	_load_vol("banya")
+	_load_vol("house_ao")
+	_load_vol("banya_ao")
+	_load_gao()
 	body = StaticBody3D.new()
 	add_child(body)
 	_environment()
@@ -172,8 +206,10 @@ func build() -> void:
 			mi.visibility_range_end = 26.0
 		add_child(mi)
 	_grass()
+	_leaves()
 	_forest()
 	_mist()
+	_shafts()
 
 func _environment() -> void:
 	var sky := Sky.new()
@@ -292,6 +328,7 @@ func _terrain() -> void:
 	for q in [["alb", "ground"], ["nrm", "ground_n"], ["alb2", "dirt"], ["nrm2", "dirt_n"], ["grime_tex", "grime"]]:
 		m.set_shader_parameter(q[0], tex(q[1]))
 	_apply_vol(m, "house")
+	_apply_gao(m)
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -1034,9 +1071,14 @@ func _armchair(b: MeshBuilder, c: Vector3, a: float) -> void:
 		b.beam("furn", P.call(s * 0.36, 0, -0.36), P.call(s * 0.36, 0.62, -0.28), 0.05, 0.05, {"solid": false})
 	b.box("furn", P.call(0, 0.2, 0), Vector3(0.7, 0.06, 0.6), {"basis": bs})
 	# пуховый платок на спинке
-	b.grid("cloth", 24, 12, func(u: float, v: float):
+	var bk := bs * Basis(Vector3.RIGHT, -0.14)
+	b.grid("cloth", 26, 24, func(u: float, v: float):
 		var s := v * 2.0 - 1.0
-		return P.call((u - 0.5) * 0.74 * (1.0 + 0.06 * sin(v * 9.0)), 1.31 - absf(s) * 0.52 * (1.0 - 0.45 * absf(u - 0.5)) + 0.02 * sin(u * 9.0), -0.355 + s * 0.185 - absf(s) * 0.03 * signf(-s) + 0.012 * sin(u * 23.0 + s * 3.0) + (0.0 if s > 0 else -0.02)), Vector2(1.8, 2.6), Color(0.33, 0.32, 0.31))
+		var k := clampf(s / 0.24, -1.0, 1.0)              # перегиб через верх спинки
+		var dn := maxf(absf(s) - 0.24, 0.0) * 0.60 * (1.0 - 0.5 * absf(u - 0.5))
+		var y := 0.492 - 0.05 * k * k - dn + 0.008 * sin(u * 9.0)
+		var z := (0.126 + 0.008 * sin(u * 23.0 + s * 3.0) * smoothstep(0.2, 0.6, absf(s))) * sin(k * PI * 0.5)
+		return P.call(0, 0.78, -0.30) + bk * Vector3((u - 0.5) * 0.72 * (1.0 + 0.05 * sin(v * 9.0)), y, z), Vector2(1.8, 2.6), Color(0.33, 0.32, 0.31))
 	b.solids.append([Transform3D(bs, P.call(0, 0.5, -0.1)), Vector3(0.66, 0.9, 0.5)])
 	col(c + Vector3(0, 0.5, 0), Vector3(0.75, 1.0, 0.7), bs)
 
@@ -1352,14 +1394,55 @@ func _scarecrow(b: MeshBuilder, c: Vector3) -> void:
 	b.grid("cloth", 28, 10, func(u: float, v: float):
 		var a: float = u * TAU
 		var r := lerpf(0.10, 0.25, smoothstep(0.0, 0.2, v)) * (1.0 + 0.25 * v + 0.10 * sin(a * 7.0) * v)
-		return c + Vector3(0.03 + cos(a) * r * 1.1, 1.46 - v * (0.95 + 0.07 * sin(a * 5.0)), sin(a) * r * 0.6), Vector2(3, 2.4), cl, true)
+		return c + Vector3(0.03 + cos(a) * r * 1.1, 1.46 - v * (0.95 + 0.07 * sin(a * 5.0)), sin(a) * r * 0.6), Vector2(1.9, 1.5), cl, true)
 	for s in [-1.0, 1.0]:
 		b.grid("cloth", 14, 6, func(u: float, v: float):
 			var a: float = u * TAU
 			var r := 0.075 + 0.02 * v
-			return c + Vector3(s * (0.12 + v * 0.55), 1.38 + s * 0.03 * v + cos(a) * r - 0.05 * v * float(cos(a) < 0), sin(a) * r), Vector2(1.2, 1.4), cl, s < 0)
-	b.blob("cloth", c + Vector3(0.05, 1.68, 0.01), Vector3(0.24, 0.30, 0.24), 0.9, Color(0.36, 0.31, 0.22), Basis(Vector3.BACK, 0.22), 0.05)
-	b.lathe("cloth", c + Vector3(0.02, 1.80, 0.01), [Vector2(0.24, -0.02), Vector2(0.13, 0.01), Vector2(0.115, 0.12), Vector2(0.001, 0.15)], 16, Color(0.10, 0.09, 0.08), Basis(Vector3.BACK, 0.22))
+			return c + Vector3(s * (0.12 + v * 0.55), 1.38 + s * 0.03 * v + cos(a) * r - 0.05 * v * float(cos(a) < 0), sin(a) * r), Vector2(0.8, 0.9), cl, s < 0)
+	# голова — набитый мешок: складки, перетянутая верёвкой шея, пустые глаза и зашитый рот
+	var hb := Basis(Vector3.BACK, 0.24) * Basis(Vector3.RIGHT, 0.20)
+	var hc := c + Vector3(0.05, 1.70, 0.02)
+	var sack := Color(0.40, 0.34, 0.24)
+	var head := func(u: float, v: float) -> Vector3:
+		var a: float = u * TAU
+		var y := v * 0.40 - 0.24
+		var r := 0.128 * pow(maxf(sin(clampf((v - 0.10) / 0.90, 0.0, 1.0) * PI), 0.0), 0.42)
+		r = maxf(r, lerpf(0.085, 0.040, smoothstep(0.0, 0.12, v))) if v < 0.24 else r
+		r *= 1.0 + 0.045 * sin(a * 9.0 + v * 5.0) * smoothstep(0.7, 0.1, v) + 0.035 * sin(a * 3.0 + v * 9.0)
+		var e := 0.0
+		for sx in [-1.0, 1.0]:
+			e += exp(-(pow((angle_difference(a, PI * 0.5 + sx * 0.42)) / 0.20, 2.0) + pow((v - 0.64) / 0.055, 2.0)))
+		var mo := exp(-(pow(angle_difference(a, PI * 0.5) / 0.55, 2.0) + pow((v - 0.42) / 0.022, 2.0)))
+		r -= 0.030 * e + 0.012 * mo
+		return hc + hb * Vector3(cos(a) * r, y, sin(a) * r * 0.96)
+	b.grid("cloth", 40, 30, head, Vector2(1.2, 0.6), sack, true)
+	for sx in [-1.0, 1.0]:
+		b.blob("soot", hc + hb * Vector3(-sx * 0.047, 0.018, 0.098), Vector3(0.046, 0.034, 0.030), 1.0, Color(0.4, 0.4, 0.4), hb)
+	for k in 7:
+		var x := (k - 3) * 0.018
+		var z := 0.119 - x * x * 5.0
+		b.beam("soot", hc + hb * Vector3(x - 0.004, -0.092, z), hc + hb * Vector3(x + 0.004, -0.055, z + 0.004), 0.004, 0.004, {"solid": false})
+	b.beam("soot", hc + hb * Vector3(-0.062, -0.073, 0.103), hc + hb * Vector3(0.0, -0.075, 0.122), 0.004, 0.005, {"solid": false})
+	b.beam("soot", hc + hb * Vector3(0.0, -0.075, 0.122), hc + hb * Vector3(0.062, -0.071, 0.103), 0.004, 0.005, {"solid": false})
+	for k in 3:
+		b.lathe("cloth", hc + hb * Vector3(0, -0.205 + k * 0.011, 0), [Vector2(0.052, 0.0), Vector2(0.060, 0.006), Vector2(0.052, 0.012)], 12, Color(0.5, 0.42, 0.28), hb)
+	# солома торчит из рукавов, ворота и подола
+	for k in 90:
+		var g := k % 5
+		var o := c + (Vector3(-0.66, 1.355, 0.02) if g < 2 else (Vector3(0.67, 1.40, 0.0) if g < 4 else Vector3(0.04, 1.47, 0.0)))
+		var dr := Vector3(-1, -0.25, 0) if g < 2 else (Vector3(1, -0.2, 0) if g < 4 else Vector3(0, 0.15, 0))
+		dr = (dr + Vector3(b.rng.randf_range(-0.6, 0.6), b.rng.randf_range(-0.7, 0.35), b.rng.randf_range(-0.6, 0.6)) * (1.0 if g < 4 else 1.5)).normalized()
+		o += Vector3(0, b.rng.randf_range(-0.04, 0.04), b.rng.randf_range(-0.04, 0.04))
+		b.beam("wood", o, o + dr * b.rng.randf_range(0.08, 0.20), 0.004, 0.003, {"col": Color(1.5, 1.25, 0.7) * b.rng.randf_range(0.6, 1.1), "bev": 0.0, "solid": false})
+	# старая шляпа с обвисшими полями
+	b.grid("cloth", 32, 9, func(u: float, v: float):
+		var a: float = u * TAU
+		var pr := [Vector2(0.001, 0.13), Vector2(0.07, 0.135), Vector2(0.108, 0.115), Vector2(0.118, 0.06), Vector2(0.125, 0.0), Vector2(0.17, -0.012), Vector2(0.215, -0.030), Vector2(0.245, -0.055), Vector2(0.245, -0.055)]
+		var k := clampf(v, 0.0, 1.0) * 7.999
+		var p: Vector2 = pr[int(k)].lerp(pr[int(k) + 1], k - floorf(k))
+		var brim := smoothstep(0.45, 1.0, v)
+		return hc + hb * Vector3(cos(a) * p.x * (1.0 + 0.06 * sin(a * 2.0) * brim), 0.105 + p.y + brim * (0.030 * sin(a * 3.0 + 1.0) - 0.028 * sin(a * 2.0)), sin(a) * p.x), Vector2(1.3, 0.7), Color(0.16, 0.14, 0.12))
 
 # ---------------- растительность ----------------
 func _grass() -> void:
@@ -1380,9 +1463,12 @@ func _grass() -> void:
 	m.set_shader_parameter("base_dark", 1.0)
 	m.set_shader_parameter("bright", 0.9)
 	m.set_shader_parameter("cut", 0.34)
+	m.set_shader_parameter("patchy", 1.0)
+	m.set_shader_parameter("grime_tex", tex("grime"))
+	_apply_gao(m)
 	var mesh := g.build(func(_m): return m)
 	var cells := {}
-	for i in 11500:
+	for i in 15000:
 		var p := Vector2(rng.randf_range(-24, 30), rng.randf_range(-22, 25))
 		var inside := YARD.has_point(p)
 		if not inside and rng.randf() < 0.35:
@@ -1528,6 +1614,8 @@ func _mist() -> void:
 	qm.material = m
 	for i in 26:
 		var p := Vector2(rng.randf_range(-24, 30), rng.randf_range(-20, 24))
+		if Rect2(-11, 4, 15, 22).has_point(p):      # напротив двери: туман выдал бы существо раньше фонаря
+			continue
 		if _dist_rect(HOUSE.grow(4.5), p) <= 0.0 or _dist_rect(BANYA.grow(4.5), p) <= 0.0:
 			continue
 		var mi := MeshInstance3D.new()
@@ -1536,6 +1624,74 @@ func _mist() -> void:
 		mi.custom_aabb = AABB(Vector3(-6, -1, -6), Vector3(12, 4, 12))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+
+# опавшие листья на земле и крыльце
+func _leaves() -> void:
+	var b := MeshBuilder.new(4)
+	var f := b.buf("bark")
+	var pts := [Vector3(0, 0, -0.5), Vector3(0.32, 0.10, -0.12), Vector3(0.22, 0.16, 0.30), Vector3(0, 0.02, 0.5), Vector3(-0.22, 0.14, 0.30), Vector3(-0.32, 0.12, -0.12)]
+	f.v.append(Vector3.ZERO); f.n.append(Vector3.UP); f.t.append_array(PackedFloat32Array([1, 0, 0, 1])); f.u.append(Vector2(0.5, 0.5)); f.c.append(Color(0.7, 0.7, 0.7))
+	for p in pts:
+		f.v.append(p); f.n.append(Vector3(p.x * 0.8, 1, p.z * 0.3).normalized()); f.t.append_array(PackedFloat32Array([1, 0, 0, 1])); f.u.append(Vector2(p.x + 0.5, p.z + 0.5) * 0.2); f.c.append(Color.WHITE)
+	for i in 6:
+		f.i.append_array(PackedInt32Array([0, i + 1, (i + 1) % 6 + 1]))
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/leaf.gdshader")
+	m.set_shader_parameter("grime_tex", tex("grime"))
+	_apply_gao(m)
+	var mesh := b.build(func(_m): return m)
+	var trees := [Vector2(1.9, 14.6), Vector2(-9.5, 0.6), Vector2(-11, -4.2), Vector2(8.4, 11.6), Vector2(15.5, 6.5), Vector2(-12.6, 13.6), Vector2(17.6, -0.5), Vector2(-3.0, 9.0), Vector2(3.0, 6.0)]
+	var cells := {}
+	for i in 5200:
+		var p := Vector2(rng.randf_range(-14, 20), rng.randf_range(-14, 17))
+		if rng.randf() < 0.75:
+			var a := rng.randf() * TAU
+			p = trees[rng.randi() % trees.size()] + Vector2(cos(a), sin(a)) * rng.randf() * 4.6
+		if _dist_rect(HOUSE.grow(0.35), p) <= 0.0 or _dist_rect(BANYA.grow(0.3), p) <= 0.0:
+			continue
+		var y := ground(p.x, p.y) - 0.05 * float(path_d(p) < 0.6) + 0.012
+		if Rect2(-4.6, 4, 2.4, 2.9).has_point(p):
+			continue
+		var key := Vector2i(floori(p.x / 9.0), floori(p.y / 9.0))
+		if not cells.has(key):
+			cells[key] = []
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf() * TAU, rng.randf_range(-0.35, 0.35))).scaled(Vector3.ONE * rng.randf_range(0.045, 0.085))
+		cells[key].append(Transform3D(bs, Vector3(p.x, y, p.y)))
+	_mm(cells, mesh, 9.0, 15.0, false)
+
+# лучи солнца или луны сквозь пыль в комнатах
+func _shafts() -> void:
+	shaft_mat = ShaderMaterial.new()
+	shaft_mat.shader = load("res://shaders/shaft.gdshader")
+	shaft_mat.set_shader_parameter("n", tex("grime"))
+	for q in [[2, 4.0, W_S, SUN], [0, 5.0, W_E, SUN], [2, -4.0, W_N, MOON], [0, 5.0, W_E, MOON]]:
+		for w in q[2]:
+			var d: Vector3 = -(q[3] as Vector3).normalized()
+			var along := Vector3.RIGHT if q[0] == 2 else Vector3.BACK
+			var c := Vector3(w[0], F0 + w[2] + w[3] * 0.5, q[1]) if q[0] == 2 else Vector3(q[1], F0 + w[2] + w[3] * 0.5, w[0])
+			var hw: float = w[1] * 0.42
+			var hh: float = w[3] * 0.45
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var L := (c.y + hh - F0) / absf(d.y) * 0.95
+			var sheets := []
+			for k in 5:
+				sheets.append([c + along * hw * (k / 2.0 - 1.0), Vector3.UP * hh])
+			for k in 3:
+				sheets.append([c + Vector3.UP * hh * (k - 1.0) * 0.8, along * hw])
+			for s in sheets:
+				var nn: Vector3 = (s[1] as Vector3).cross(d).normalized()
+				for t in [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]]:
+					st.set_color(Color(t[0], t[1], 0))
+					st.set_normal(nn)
+					st.add_vertex(s[0] + s[1] * (t[1] * 2.0 - 1.0) + d * L * t[0])
+			var mi := MeshInstance3D.new()
+			mi.mesh = st.commit()
+			mi.material_override = shaft_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = 14.0
+			add_child(mi)
+			shafts.append([mi, q[3] == SUN])
 
 func glow_set(n: String, v: String, c: Vector3) -> void:
 	(mat(n, v) as ShaderMaterial).set_shader_parameter("glow_col", c)

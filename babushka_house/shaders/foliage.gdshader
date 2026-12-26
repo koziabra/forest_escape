@@ -7,6 +7,10 @@ uniform float sway = 0.1;
 uniform float base_dark = 0.0;   // трава темнее у земли
 uniform float bright = 1.0;
 uniform float cut = 0.38;
+uniform float patchy = 0.0;       // пятна: сухая жёлтая и живая зелёная трава
+uniform sampler2D grime_tex : filter_linear_mipmap, repeat_enable, hint_default_white;
+uniform sampler2D gao : filter_linear, repeat_disable, hint_default_white;
+uniform vec4 gao_r = vec4(0.0, 0.0, 1.0, 1.0);
 varying vec3 tone;
 void vertex() {
 	vec3 o = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -16,6 +20,11 @@ void vertex() {
 	vec3 off = vec3(sin(wind_t * 1.7 + w.x * 0.7 + w.z * 0.4) + 0.4 * sin(wind_t * 4.3 + w.z * 2.0), 0.0, 0.6 * cos(wind_t * 1.3 + w.x * 0.5));
 	VERTEX += (inverse(MODEL_MATRIX) * vec4(off * amt * gust, 0.0)).xyz;
 	tone = COLOR.rgb * (0.7 + 0.6 * fract(sin(dot(o.xz, vec2(12.98, 78.23))) * 43758.5));
+	if (patchy > 0.0) {
+		float q = textureLod(grime_tex, o.xz * 0.047, 0.0).r;
+		tone *= mix(vec3(0.80, 1.08, 0.74), vec3(1.34, 1.20, 0.90), smoothstep(0.35, 0.65, q));
+		tone *= mix(1.0, textureLod(gao, (o.xz - gao_r.xy) / gao_r.zw, 0.0).r, 0.8);
+	}
 }
 void fragment() {
 	vec4 t = texture(alb, UV);

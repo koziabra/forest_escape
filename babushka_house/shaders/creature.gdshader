@@ -40,7 +40,7 @@ void fragment() {
 	vec3 vg = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * g);
 	NORMAL = normalize(NORMAL - vg * 0.030);
 	float pit = smoothstep(0.15, 0.9, w.a);
-	vec3 a = mix(vec3(0.010, 0.0095, 0.0095), vec3(0.034, 0.029, 0.026), smoothstep(0.3, 0.9, h)) * (1.0 - 0.9 * pit) * mix(0.10, 2.4, seen);
+	vec3 a = mix(vec3(0.010, 0.0095, 0.0095), vec3(0.034, 0.029, 0.026), smoothstep(0.3, 0.9, h)) * (1.0 - 0.9 * pit) * mix(0.10, 1.35, seen);
 	ALBEDO = a;
 	ROUGHNESS = 0.52 + 0.3 * pit;
 	SPECULAR = 0.13 * seen * (1.0 - pit);

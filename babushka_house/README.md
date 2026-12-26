@@ -25,6 +25,7 @@
     godot --headless --path . -s tools/dump_solids.gd
     python3 tools/bake_light.py            # нужны numpy, scipy, numba
 
+Мягкие тени в углах и под мебелью (`baked/*_ao.bin`) запекает `tools/bake_ao.py` — перезапусти его после `tools/dump_solids.gd`, если двигал мебель.
 Фактуры создаёт `tools/gen_textures.py`. Звуки собраны из настоящих записей (CC0, список — `sounds/CREDITS.md`) скриптом `tools/gen_sounds.py`,
 тело героя — `tools/gen_body.py`.
 Портреты и существо: `tools/gen_photos.py` (нужен `bpy`), `tools/gen_creature.py`. Люди на фото вымышленные, собраны из открытых

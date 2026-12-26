@@ -13,6 +13,8 @@ var head: Node3D
 var cam: Camera3D
 var torch: SpotLight3D
 var bounce: OmniLight3D
+var beam: MeshInstance3D      # видимый луч в тумане
+var beam_on := true
 var ray: RayCast3D
 var steps: AudioStreamPlayer
 var click: AudioStreamPlayer
@@ -66,13 +68,16 @@ func _ready() -> void:
 	torch = SpotLight3D.new()
 	torch.top_level = true
 	torch.light_color = Color(1.0, 0.86, 0.66)
-	torch.light_energy = 15.0
+	torch.light_energy = 22.0
 	torch.spot_range = 24.0
-	torch.spot_angle = 35.0
-	torch.spot_attenuation = 0.72
+	torch.spot_angle = 39.0
+	torch.spot_attenuation = 0.65
 	torch.spot_angle_attenuation = 0.35
 	torch.light_specular = 0.7
 	torch.light_projector = load("res://textures/cookie.png")
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		torch.light_energy = 6.5                 # там нет узора пятна — светим слабее и мягче
+		torch.spot_angle_attenuation = 1.8
 	torch.shadow_enabled = true
 	torch.shadow_bias = 0.03
 	torch.shadow_normal_bias = 1.0
@@ -89,6 +94,7 @@ func _ready() -> void:
 	bounce.omni_attenuation = 1.0
 	bounce.light_energy = 0.0
 	add_child(bounce)
+	_beam()
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -14)
 	cam.add_child(ray)
@@ -109,6 +115,24 @@ func _ready() -> void:
 	bounce.visible = false
 	if not DisplayServer.is_touchscreen_available() and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _beam() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for z in [1.1, 2.4, 4.6, 8.0]:
+		var r: float = z * 0.62
+		for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+			st.set_uv(Vector2(q[0], q[1]))
+			st.add_vertex(Vector3((q[0] * 2 - 1) * r, (q[1] * 2 - 1) * r, -z))
+	beam = MeshInstance3D.new()
+	beam.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/beam.gdshader")
+	m.set_shader_parameter("n", load("res://textures/grime.png"))
+	beam.material_override = m
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	torch.add_child(beam)
 
 
 func _dust() -> void:
@@ -267,6 +291,7 @@ func _process(dt: float) -> void:
 	if body:
 		body.update(dt, lk)
 		torch.global_position = body.lens
+	beam.visible = on and beam_on
 	if on and ray.is_colliding():
 		var h := ray.get_collision_point()
 		var dist := h.distance_to(cam.global_position)

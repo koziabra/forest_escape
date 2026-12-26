@@ -85,6 +85,18 @@ amb_c={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+hq={
+"type": "float",
+"value": 1.0
+}
+sun_dir={
+"type": "vec3",
+"value": Vector3(0, 1, 0)
+}
+sky_ref={
+"type": "vec3",
+"value": Vector3(0.02, 0.03, 0.04)
+}
 wind_t={
 "type": "float",
 "value": 0.0

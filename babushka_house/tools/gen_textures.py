@@ -328,7 +328,7 @@ def t_grime():
     a, b = noise(512, 512, 311, 2.0), noise(512, 512, 312, 1.3); c = noise(512, 512, 313, 1.7, 1, 5); save("grime", np.dstack([a, b, c]))
 def t_cookie():
     X, Y = grid(512, 512); r = np.hypot(X - .5, Y - .5) * 2; a = np.arctan2(Y - .5, X - .5); n = noise(512, 512, 321, 2)
-    v = ss(1, .80, r) * (.22 + .10 * ss(.75, .62, r)) + .75 * np.exp(-(r / .34) ** 2) + .10 * np.exp(-((r - .5) / .035) ** 2) * (.6 + .4 * np.sin(a * 3)); v *= .8 + .3 * n; v[r > .99] = 0; save("cookie", np.dstack([v, v * .95, v * .86]))
+    v = ss(1, .80, r) * (.30 + .12 * ss(.75, .62, r)) + .75 * np.exp(-(r / .34) ** 2) + .10 * np.exp(-((r - .5) / .035) ** 2) * (.6 + .4 * np.sin(a * 3)); v *= .8 + .3 * n; v[r > .99] = 0; save("cookie", np.dstack([v, v * .95, v * .86]))
 
 if __name__ == "__main__":
     fs = {k[2:]: v for k, v in list(globals().items()) if k.startswith("t_")}

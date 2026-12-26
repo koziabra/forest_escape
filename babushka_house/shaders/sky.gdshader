@@ -1,6 +1,7 @@
 shader_type sky;
 uniform vec3 moon_dir = vec3(0.0, 0.5, -1.0);
 uniform float day = 0.0;
+uniform float gain = 1.0;
 global uniform float wind_t;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 float cloud(vec3 d, float t) {
@@ -40,5 +41,5 @@ void sky() {
 		b = mix(b, vec3(0.55, 0.56, 0.55), smoothstep(0.16, 0.0, d.y));
 		c = mix(c, b, day);
 	}
-	COLOR = c;
+	COLOR = c * gain;
 }

@@ -5,6 +5,7 @@ const V := {
 	"banya": [Vector3(9.4, 1.7, 3.6), Vector3(12.0, 1.2, -2)], "banya_a": [Vector3(11.3, 1.9, -1.8), Vector3(10.4, 1.3, -4.6)], "banya_b": [Vector3(13.9, 1.85, -1.75), Vector3(12.9, 1.0, -4.3)], "banya_c": [Vector3(12.45, 1.9, -2.3), Vector3(14.8, 1.0, -3.6)],
 	"seni": [Vector3(-3.4, 2.15, 3.7), Vector3(-2.3, 1.7, 1.2)], "seni2": [Vector3(-4.4, 2.15, 1.7), Vector3(-1.5, 1.6, 3.0)], "kitchen": [Vector3(-2.4, 2.15, 0.8), Vector3(-4.0, 1.4, -2.6)], "stove": [Vector3(-4.3, 2.15, 0.2), Vector3(-1.9, 1.4, -2.6)], "buffet": [Vector3(-3.2, 2.15, -1.6), Vector3(-3.9, 1.5, 1.0)],
 	"hall": [Vector3(0.1, 2.15, 0.35), Vector3(3.6, 1.3, 2.8)], "hall2": [Vector3(4.5, 2.15, 3.2), Vector3(0.0, 1.4, -0.3)], "hall3": [Vector3(2.9, 2.15, 0.3), Vector3(4.6, 1.9, 3.8)], "tv": [Vector3(1.0, 2.15, 1.0), Vector3(2.2, 1.3, 3.8)], "wardrobe": [Vector3(1.5, 2.15, 0.8), Vector3(-1.0, 1.7, 2.6)],
+	"scare": [Vector3(-10.4, 1.75, 9.1), Vector3(-10.55, 1.45, 7.6)], "puddle": [Vector3(-1.2, 1.7, 14.2), Vector3(-2.0, 0.2, 10.8)], "shelf": [Vector3(0.6, 2.15, 1.2), Vector3(-0.6, 1.5, 2.9)],
 	"bedroom": [Vector3(4.2, 2.15, -1.4), Vector3(-0.2, 1.1, -3.3)], "mirror": [Vector3(1.2, 2.15, -2.2), Vector3(4.6, 1.6, -1.6)], "back": [Vector3(-9.0, 1.7, 9.5), Vector3(-10.6, 1.0, -4)],
 }
 func _initialize() -> void:
