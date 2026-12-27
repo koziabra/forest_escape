@@ -18,6 +18,7 @@
 |---|---|
 | `story.gd` | сюжет сверху вниз: сцены и фразы (тексты менять здесь) |
 | `body.gd` | тело героя: ноги, руки, фонарь в кулаке, бег, наклоны, сидя и лёжа на кровати |
+| `ground_fx.gd` | ноги и земля: следы в грязи, брызги и круги в лужах, грязные следы на полу |
 | `village.gd` | деревня: дом тёти Нюры, четыре соседских дома, калитка, дорога, следы |
 | `huts.gd` | что внутри соседских домов, тексты записок |
 | `menu.gd`, `save.gd` | главное меню, пауза, настройки; сохранение |
@@ -36,12 +37,12 @@
     python3 tools/bake_light.py            # нужны numpy, scipy, numba
 
 Мягкие тени в углах и под мебелью (`baked/*_ao.bin`) запекает `tools/bake_ao.py` — перезапусти его после `tools/dump_solids.gd`, если двигал мебель.
-Фактуры создаёт `tools/gen_textures.py`. Звуки собраны из настоящих записей (CC0, список — `sounds/CREDITS.md`) скриптом `tools/gen_sounds.py`, голос — `tools/gen_voice.py`, музыка меню — `tools/gen_music.py`,
+Фактуры создаёт `tools/gen_textures.py`. Отпечаток подошвы и карту луж — `tools/gen_steps.py` (перезапусти, если менял `grime.png` или `dirt_n.png`). Звуки собраны из настоящих записей (CC0, список — `sounds/CREDITS.md`) скриптом `tools/gen_sounds.py`, голос — `tools/gen_voice.py`, музыка меню — `tools/gen_music.py`,
 тело героя — `tools/gen_body.py`.
 Портреты и существо: `tools/gen_photos.py` (нужен `bpy`), `tools/gen_creature.py`. Люди на фото вымышленные, собраны из открытых
 моделей MakeHuman (CC0, makehumancommunity.org; кожа, волосы и одежда — npm-пакет `ara3d-data`, тоже CC0).
 
-Проверка всего сюжета роботом: `godot --headless --fixed-fps 60 --path . -s tools/story_test.gd` (добавь `-- day`, `night`, `day2`, `night2` или `final`, чтобы проверить одну часть). Проверка проходимости: `godot --headless --fixed-fps 60 --path . -s tools/walk_test.gd`. Меню и прогулка: `-s tools/roam_test.gd -- menu` (или `home`, `west`, `east`, `sleep`).
+Проверка всего сюжета роботом: `godot --headless --fixed-fps 60 --path . -s tools/story_test.gd` (добавь `-- day`, `night`, `day2`, `night2` или `final`, чтобы проверить одну часть). Проверка проходимости: `godot --headless --fixed-fps 60 --path . -s tools/walk_test.gd`. Следы и лужи: `-s tools/steps_test.gd`. Меню и прогулка: `-s tools/roam_test.gd -- menu` (или `home`, `west`, `east`, `sleep`).
 
 **APK:** Проект → Экспорт → Android. `debug.keystore` (пароль `android`) — тестовая подпись, чтобы новые версии
 ставились поверх старых. Для Google Play нужен свой секретный ключ.

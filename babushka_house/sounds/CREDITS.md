@@ -53,6 +53,14 @@
 - opengameart/ground_slam-4
 - opengameart/heartbeat-1
 - opengameart/leaves-2
+- opengameart/splash-1
+- opengameart/splash-2
+- opengameart/splash-4
+- opengameart/splash-5
+- opengameart/squish-1
+- opengameart/squish-3
+- opengameart/squish-4
+- opengameart/squish-5
 - opengameart/sting-2
 - opengameart/sting-4
 - opengameart/unlock-1

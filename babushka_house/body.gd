@@ -30,6 +30,7 @@ var press := 0.0                    # большой палец жмёт кно�
 var guard := 0.0                    # левая рука выставлена вперёд
 var grips := [{"k": 0.0, "on": false, "at": Callable(), "kind": "bar"}, {"k": 0.0, "on": false, "at": Callable(), "kind": "bar"}]
 var feet := []
+var fx: GroundFx                    # следы, брызги, круги на воде
 var zone := ""
 var t := 0.0
 var noise := FastNoiseLite.new()
@@ -189,7 +190,9 @@ func _floor(q: Vector3) -> float:
 	r.exclude = [p.get_rid()]
 	r.collision_mask = 1
 	var h := get_world_3d().direct_space_state.intersect_ray(r)
-	return h.position.y if h and h.position.y < y + 0.45 else y
+	if h and h.position.y < y + 0.45:
+		return h.position.y - (fx.sink(h.position) if fx else 0.0)      # в лужу и грязь нога уходит
+	return y
 
 func _feet(dt: float, vel: Vector3, sp: float) -> void:
 	for s in 2:
@@ -202,11 +205,14 @@ func _feet(dt: float, vel: Vector3, sp: float) -> void:
 				if f.k >= 1.0:
 					f.from = f.pos
 					f.yaw0 = f.yaw
+					if fx: fx.lift(s, f.pos, sp)
 				f.k = minf((u - 0.52) / 0.48, 0.999)
 				goal.y = _floor(goal)
 				f.pos = (f.from as Vector3).lerp(goal, smoothstep(0.0, 1.0, f.k))
 				f.yaw = lerp_angle(f.yaw0, byaw, f.k)
 			else:
+				if f.k < 1.0 and fx:
+					fx.land(s, f.pos, f.yaw, vel)
 				f.k = 1.0
 				if (f.pos as Vector3).distance_to(home) > 0.75:
 					f.pos = home
@@ -220,6 +226,8 @@ func _feet(dt: float, vel: Vector3, sp: float) -> void:
 				f.k = minf(f.k + dt / 0.30, 1.0)
 				f.pos = (f.from as Vector3).lerp(home, smoothstep(0.0, 1.0, f.k))
 				f.yaw = lerp_angle(f.yaw0, byaw, f.k)
+				if f.k >= 1.0 and fx:
+					fx.land(s, f.pos, f.yaw, Vector3.ZERO)
 
 func _fingers(s: int, a: Array, b: Array, k: float) -> void:
 	var h := 3 + s * SIDE + 4
@@ -310,6 +318,11 @@ func update(dt: float, lk: float) -> void:
 		gr[b + 2] = fb
 		gp[b + 2] = gp[b + 1] + gr[b + 1] * (J[b + 2] - J[b + 1])
 		_bone(b + 3, fb * Basis(Vector3.RIGHT, -maxf(roll, 0.0) * 0.7))
+		if fx:
+			var at := X * gp[b + 2] - Vector3(0, J[b + 2].y, 0) + Basis(Vector3.UP, f.yaw + PI).z * 0.05
+			for q in 2:
+				mats[q].set_shader_parameter("foot_b" if s else "foot_a", Vector4(at.x, at.y, at.z, fx.mud[s]))
+				mats[q].set_shader_parameter("foot_w", Vector2(fx.wet[0], fx.wet[1]))
 	# руки
 	hold_k = move_toward(hold_k, 1.0 if hold else 0.0, dt * 2.2)
 	var hk := smoothstep(0.0, 1.0, hold_k) * (1.0 - lk)
@@ -430,14 +443,19 @@ func update(dt: float, lk: float) -> void:
 
 
 func _light() -> void:
-	var q := Vector2(global_position.x, global_position.z)
-	var z := "banya" if World.BANYA.grow(1.0).has_point(q) else ("nura" if World.NURA.grow(1.0).has_point(q) else "house")
-	var hi := World.hut_in(q, 1.0, true)
-	if hi >= 0:
-		z = "hut%d" % hi
+	var z := zone_at(Vector2(global_position.x, global_position.z))
 	for m in mats:
 		if z != zone:
 			w._apply_vol(m, z)
 		m.set_shader_parameter("lens", lens)
 		m.set_shader_parameter("spill", 1.0 if p.on else 0.0)
 	zone = z
+
+
+# чей запечённый свет действует в точке
+static func zone_at(q: Vector2) -> String:
+	var z := "banya" if World.BANYA.grow(1.0).has_point(q) else ("nura" if World.NURA.grow(1.0).has_point(q) else "house")
+	var hi := World.hut_in(q, 1.0, true)
+	if hi >= 0:
+		z = "hut%d" % hi
+	return z

@@ -22,6 +22,10 @@ var mats := {}
 var tex_cache := {}
 var vol := {}
 var gao: ImageTexture        # тени на земле
+var gao_img: Image
+var ground_mat: ShaderMaterial
+var gh := PackedFloat32Array()      # высота и «протоптанность» земли в узлах сетки
+var gk := PackedFloat32Array()
 var gao_r := Vector4(0, 0, 1, 1)
 var shafts: Array = []       # лучи из окон: [узел, сторона света]
 var shaft_mat: ShaderMaterial
@@ -165,7 +169,8 @@ func _load_gao() -> void:
 	var w := f.get_32()
 	var h := f.get_32()
 	gao_r = Vector4(f.get_float(), f.get_float(), f.get_float(), f.get_float())
-	gao = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_R8, f.get_buffer(w * h)))
+	gao_img = Image.create_from_data(w, h, false, Image.FORMAT_R8, f.get_buffer(w * h))
+	gao = ImageTexture.create_from_image(gao_img)
 
 func _apply_gao(m: ShaderMaterial) -> void:
 	if gao:
@@ -360,7 +365,10 @@ func _terrain() -> void:
 			var e := 0.2
 			st.set_normal(Vector3(ground(x - e, z) - ground(x + e, z), 2 * e, ground(x, z - e) - ground(x, z + e)).normalized())
 			st.set_tangent(Plane(1, 0, 0, 1))
-			st.add_vertex(Vector3(x, ground(x, z) - 0.05 * k * float(pd < 1.0), z))
+			var gy := ground(x, z) - 0.05 * k * float(pd < 1.0)
+			gh.append(gy)
+			gk.append(k)
+			st.add_vertex(Vector3(x, gy, z))
 	for j in nz - 1:
 		for i in nx - 1:
 			var a := j * nx + i
@@ -375,6 +383,7 @@ func _terrain() -> void:
 		m.set_shader_parameter(q[0], tex(q[1]))
 	_apply_vol(m, "house")
 	_apply_gao(m)
+	ground_mat = m
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)

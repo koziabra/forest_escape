@@ -52,6 +52,10 @@ func _ready() -> void:
 	player.body = Body.new()
 	player.add_child(player.body)
 	player.body.setup(player, world)
+	var fx := GroundFx.new()
+	add_child(fx)
+	fx.setup(world, player)
+	player.body.fx = fx
 	ambience = Ambience.new()
 	add_child(ambience)
 	ambience.setup(world, player)

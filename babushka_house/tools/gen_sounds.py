@@ -106,3 +106,7 @@ if not ONLY:
         f.write("# Откуда звуки\n\nВсе записи — CC0 (общественное достояние): можно свободно использовать, указывать авторов не обязательно. Спасибо им!\n\n## Freesound, через набор ESC-50 (github.com/karolpiczak/ESC-50)\n")
         for n in sorted(u for u in USED if "/" not in u): f.write(f"- {L[n.rsplit('-', 1)[0]]}\n")
         f.write("\n## Kenney (kenney.nl), OpenGameArt и Freesound, через npm-пакет game-sound-effects\n" + "".join(f"- {n}\n" for n in sorted(u for u in USED if "/" in u)) + "\n## Голос\nvoice1–voice5 — синтез речи RHVoice (github.com/RHVoice/RHVoice, голос «elena», LGPL), обработан скриптом tools/gen_voice.py\n")
+# ---- шаг в лужу и в грязь
+sp, sq2 = [hp(rd(f"{Q}splash-{i}"), 120) for i in (1, 2, 5)], [hp(rd(f"{Q}squish-{i}"), 90) for i in (1, 3, 4, 5)]; dp = nrm(lp(rd(Q + "splash-4"), 1200))
+for i in range(5): save(f"step_water{i + 1}", lp(mix(.75, [(0, .9, nrm(pit(sp[i % 3], (.78, .70, .84, .92, .62)[i]))), (.0, .5, pit(dp, .9 + .05 * i)), (.09, .3, nrm(pit(sp[(i + 1) % 3], 1.1)))]), 7000), .7)
+for i in range(4): save(f"step_mud{i + 1}", lp(mix(.45, [(0, 1, nrm(pit(sq2[i], (.62, .7, .58, .66)[i]))), (0, .5, nrm(lp(g[i], 1500)))]), 3800), .6)

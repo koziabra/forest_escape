@@ -57,6 +57,7 @@ func setup(w: World, p: Player) -> void:
 	player = p
 	_bus()
 	p.steps.bus = "room"
+	p.body.fx.snd.bus = "room"
 	_loop("crickets", -80.0)
 	_loop("wind_out", -8.0)
 	_loop("leaves", -20.0)
