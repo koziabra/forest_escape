@@ -40,6 +40,8 @@ var pause_ui: Control
 var lb := {}
 var bars := {}
 var touch := {}
+var pedals := {}
+var fingers := {}      # номер пальца -> педаль
 var toast_t := 0.0
 
 var snd := {}
@@ -353,7 +355,7 @@ func _camera(dt: float) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion and e.button_mask != 0 or e is InputEventScreenDrag:
+	if e is InputEventMouseMotion and e.button_mask != 0 and fingers.is_empty():
 		orbit.x -= e.relative.x * 0.006
 		orbit.y = clampf(orbit.y + e.relative.y * 0.005, -0.05, 1.4)
 	if not (e is InputEventKey and e.pressed and not e.echo):
@@ -568,7 +570,7 @@ func _make_ui() -> void:
 	lb.toast.offset_top = 90
 	lb.toast.offset_bottom = 140
 	lb.toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if DisplayServer.is_touchscreen_available():
+	if DisplayServer.is_touchscreen_available() or "--touch" in OS.get_cmdline_user_args():
 		_touch_ui()
 	else:
 		var hl := _label(hud, "WASD — ехать   Пробел — ручник   R — починить   T — замедление   C — камера   1–%d — площадки   Esc — пауза" % map.spawns.size(), 15, Color(0.85, 0.87, 0.9))
@@ -597,15 +599,20 @@ func _make_ui() -> void:
 
 func _touch_ui() -> void:
 	for q: Array in [["left", "◀", 0, 28, 110], ["right", "▶", 0, 152, 110], ["gas", "ГАЗ", 1, -140, 110], ["brake", "СТОП", 1, -264, 110], ["hand", "РУЧ", 1, -388, 90]]:
-		var b := _button(hud, q[1], func() -> void: pass)
-		b.add_theme_font_size_override("font_size", 26)
+		var b := Panel.new()
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_theme_stylebox_override("panel", _style(Color(0.13, 0.14, 0.17, 0.62), 14))
+		hud.add_child(b)
 		b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT if q[2] == 1 else Control.PRESET_BOTTOM_LEFT)
 		b.offset_left = q[3]
 		b.offset_right = q[3] + 112
 		b.offset_bottom = -170 if q[2] == 1 else -30
 		b.offset_top = b.offset_bottom - q[4]
-		b.button_down.connect(func() -> void: touch[q[0]] = true)
-		b.button_up.connect(func() -> void: touch[q[0]] = false)
+		var l := _label(b, q[1], 26)
+		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		pedals[q[0]] = b
 	var r := HBoxContainer.new()
 	r.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	r.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -617,6 +624,39 @@ func _touch_ui() -> void:
 	_button(r, "×8", func() -> void: _set_slow(not slow))
 	_button(r, "Камера", func() -> void: cam_mode = (cam_mode + 1) % 3)
 	_button(r, "II", func() -> void: _pause(true))
+
+
+## Педали и руль: обычные кнопки не понимают несколько пальцев сразу,
+## поэтому следим за каждым касанием сами.
+func _input(e: InputEvent) -> void:
+	if pedals.is_empty() or not (e is InputEventScreenTouch or e is InputEventScreenDrag):
+		return
+	var on := ""
+	if state == DRIVE and not (e is InputEventScreenTouch and not e.pressed):
+		for k: String in pedals:
+			if pedals[k].get_global_rect().grow(8.0).has_point(e.position):
+				on = k
+	var was: String = fingers.get(e.index, "")
+	if e is InputEventScreenTouch and not e.pressed:
+		fingers.erase(e.index)
+	elif on != "" or was != "":
+		fingers[e.index] = on if on != "" else was
+	touch.clear()
+	for f: int in fingers:
+		touch[fingers[f]] = true
+	for k: String in pedals:
+		pedals[k].modulate = Color(1.0, 0.55, 0.4) if touch.has(k) else Color.WHITE
+	if on != "" or was != "":
+		get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	# кнопка «Назад» на Android
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if state == MENU:
+			get_tree().quit()
+		else:
+			_pause(state != PAUSE)
 
 
 func _paint(c: Color) -> void:
