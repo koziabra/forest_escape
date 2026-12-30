@@ -175,6 +175,8 @@ func _build_menu() -> void:
 		v.add_child(b)
 	_place(v, menu, Control.PRESET_CENTER_LEFT, Vector2(90, 0))
 	var h := _label("A D — повороты    W — толчок и стойка    S — плуг, с поворотом — резкое торможение\nПробел — прыжок (удерживать)    C — камера    R — вернуться на трассу    Esc — пауза", 18)
+	if OS.has_feature("mobile"):
+		h.text = "Ведите пальцем по левой половине экрана — повороты. Кнопки справа: стойка, тормоз, прыжок.\nТормоз вместе с поворотом — резкая остановка."
 	_place(h, menu, Control.PRESET_BOTTOM_LEFT, Vector2(90, -36))
 
 

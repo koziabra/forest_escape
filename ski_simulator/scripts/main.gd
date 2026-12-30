@@ -541,7 +541,7 @@ func _process(dt: float) -> void:
 				skier.frozen = false
 				audio.play("go")
 				hud.l_count.text = ""
-				hud.message("Старт! Держите W, чтобы разогнаться", 2.5)
+				hud.message("Старт! Держите «Стойка», чтобы разогнаться" if hud.touch_box.visible else "Старт! Держите W, чтобы разогнаться", 2.5)
 		"run":
 			run_time += dt
 			if race:
