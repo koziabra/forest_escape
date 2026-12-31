@@ -284,8 +284,6 @@ func _on_wing() -> void:
 		if not dr.wing_ok[sd] and model.wings.has(sd) and is_instance_valid(model.wings[sd]):
 			_loose(model.wings[sd], dr.global_position, 3.0)
 			model.wings.erase(sd)
-			model.surf.erase("a%d" % int(sd))
-	model.surf.erase("a1")
 
 func _drop() -> void:
 	if ammo <= 0: return
@@ -366,6 +364,7 @@ func _process(dt: float) -> void:
 	if dr == null: return
 	var rdt := dt / Engine.time_scale
 	model.animate(dt, dr.w if s.prop else dr.thrust_ratio(), dr.alive, dr.ail, dr.ele, dr.rud, dr.t)
+	if s.lay == "tri": model.mounts[1].rotation.z = -dr._tri
 	if boom.is_empty(): _audio()
 	_shake = maxf(_shake - rdt * 1.6, 0)
 	var tr := dr.get_global_transform_interpolated() if dr.is_physics_interpolated() else dr.global_transform

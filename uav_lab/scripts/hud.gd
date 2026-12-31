@@ -157,10 +157,10 @@ func _draw() -> void:
 		_txt(Vector2(92, y), r[1], 17, HOT if r[2] else INK)
 		y += 24
 	for i in dr.duty.size(): # тяга каждого мотора
-		var rr := Rect2(18 + i * 17, y - 4, 12, 46)
+		var rr := Rect2(18 + i * 14, y - 4, 10, 46)
 		draw_rect(rr, Color(0, 0, 0, .35))
 		var k: float = clampf(dr.thrust[i] / dr.s.fmax, 0, 1)
-		draw_rect(Rect2(rr.position + Vector2(0, 46 * (1 - k)), Vector2(12, 46 * k)), Color(.5, .9, .6) if dr.alive[i] else HOT)
+		draw_rect(Rect2(rr.position + Vector2(0, 46 * (1 - k)), Vector2(10, 46 * k)), Color(.5, .9, .6) if dr.alive[i] else HOT)
 		if not dr.alive[i]: draw_line(rr.position, rr.end, HOT, 2)
 	# предупреждения
 	var wn := ""

@@ -26,6 +26,7 @@ var _drag := {}
 var _pinch := 0.0
 var _dirty := false
 var _spin := true
+var rig: Node3D
 var popup: PanelContainer
 var pop_box: VBoxContainer
 const ACC := Color(1, .52, .16)
@@ -34,6 +35,7 @@ func open(design: Dictionary) -> void:
 	d = design
 	_load()
 	_stage()
+	_view(int(d.frame))
 	_ui()
 	_rebuild()
 
@@ -71,7 +73,7 @@ func _stage() -> void:
 	sk.sky_material = sm
 	e.sky = sk
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = .55
+	e.ambient_light_energy = .7
 	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	e.tonemap_mode = Environment.TONE_MAPPER_ACES
 	e.tonemap_exposure = 1.15
@@ -88,19 +90,21 @@ func _stage() -> void:
 	var k := DirectionalLight3D.new()
 	k.rotation_degrees = Vector3(-52, -38, 0)
 	k.light_color = Color(1, .93, .84)
-	k.light_energy = 1.7
+	k.light_energy = 1.0
 	k.shadow_enabled = true
 	k.directional_shadow_max_distance = 22
 	k.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	add_child(k)
+	rig = Node3D.new()
+	add_child(rig)
+	rig.add_child(k)
 	var r := DirectionalLight3D.new()
 	r.rotation_degrees = Vector3(-18, 145, 0)
 	r.light_color = Color(.55, .7, 1)
-	r.light_energy = .9
-	add_child(r)
+	r.light_energy = 1.2
+	rig.add_child(r)
 	pivot = Node3D.new()
 	add_child(pivot)
-	L.add(self, L.box(60, .1, 60), L.mat("concrete", Color(.24, .25, .27), .5, .1, .13), Vector3(0, -.05, 0))
+	L.add(self, L.box(60, .1, 60), L.mat("concrete", Color(.11, .115, .125), .75, 0, .13), Vector3(0, -.05, 0))
 	cam = Camera3D.new()
 	cam.fov = 38
 	cam.near = .02
@@ -247,6 +251,12 @@ func _ui() -> void:
 	var rv := VBoxContainer.new()
 	rv.add_theme_constant_override("separation", 8)
 	right.add_child(rv)
+	var ct := Button.new()
+	ct.text = "Каталог БПЛА"
+	ct.custom_minimum_size.y = 46
+	ct.add_theme_stylebox_override("normal", sb(Color(.30, .17, .08), 10, ACC))
+	ct.pressed.connect(_catalog)
+	rv.add_child(ct)
 	var pr := Button.new()
 	pr.text = "Мои проекты"
 	pr.custom_minimum_size.y = 42
@@ -286,11 +296,32 @@ func _put(k: String, v) -> void:
 	d[k] = v
 	_dirty = true
 
+## Новая схема: подбирает под неё рабочие размеры, моторы, питание и заряд;
+## окраска, камера и полигон остаются от игрока
+func _frame(i: int) -> void:
+	var old := int(d.frame)
+	if i == old: return
+	if not (i in P.MR and old in P.MR and P.MOTORS[i] == P.MOTORS[old]):
+		for n: String in P.PRESETS:
+			var base := P.preset(n)
+			if int(base.frame) != i: continue
+			for t in P.TABS:
+				if t[0] in ["Камера", "Окраска", "Полигон"]: continue
+				for p in t[1]: d[p.k] = base[p.k]
+			break
+	_view(i)
+	_put("frame", i)
+
+## Самолёты показываем сзади-сбоку, чтобы было видно мотор
+func _view(i: int) -> void:
+	yaw = 2.45 if i in P.FW else .7
+	rig.rotation.y = .7 - yaw      # свет всегда со стороны зрителя
+
 func _list() -> void:
 	for c in list.get_children(): c.queue_free()
-	var plane := int(d.frame) >= 3
+	var plane := int(d.frame) in P.FW
 	if tab == 1 and not plane:
-		_note("Крыло есть только у самолётных схем. Выбери «Самолёт» или «Летающее крыло» во вкладке «Рама».")
+		_note("Крыло есть только у самолётных схем. Выбери любую из них во вкладке «Рама».")
 		return
 	if tab == 3 and int(d.eng) == 3:
 		_note("У турбореактивного двигателя нет винта.")
@@ -366,7 +397,8 @@ func _options(v: Control, p: Dictionary) -> void:
 		b.add_theme_font_size_override("font_size", 14)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
-			_put(p.k, i)
+			if p.k == "frame": _frame(i)
+			else: _put(p.k, i)
 			_list.call_deferred())
 		g.add_child(b)
 
@@ -416,7 +448,7 @@ func _stats(s: Dictionary) -> void:
 		stats.add_child(l)
 	_row("Взлётная масса", _kg(s.mass))
 	_row("Тяга / вес", "%.2f" % s.twr, Color(1, .5, .3) if s.twr < (1.3 if not s.plane else .25) else Color(.6, .95, .65))
-	_row("Общая тяга", "%.1f кгс" % (s.fmax * s.n / 9.81))
+	_row("Общая тяга", "%.1f кгс" % (s.fmax * s.neff / 9.81))
 	if s.plane:
 		_row("Скорость сваливания", "%d км/ч" % (s.v_stall * 3.6))
 		_row("Крейсерская", "%d км/ч" % (s.vcruise * 3.6))
@@ -438,10 +470,86 @@ func _stats(s: Dictionary) -> void:
 	for k in s.parts:
 		if s.parts[k] > 0: _row(k, _kg(s.parts[k]))
 
-func _projects() -> void:
-	if popup.visible:
+## Загружает аппарат, оставляя настройки полигона как есть
+func _use(x: Dictionary) -> void:
+	var env := {}
+	for p in P.TABS[-1][1]: env[p.k] = d[p.k]
+	d = clean(x)
+	d.merge(env, true)
+	_view(int(d.frame))
+	popup.visible = false
+	_kind = ""
+	_dirty = true
+	_list()
+
+func _popup_size(w: float, h: float) -> void:
+	popup.custom_minimum_size = Vector2(w, h)
+	popup.offset_left = -w * .5
+	popup.offset_right = w * .5
+	popup.offset_top = -h * .5
+	popup.offset_bottom = h * .5
+
+func _catalog() -> void:
+	if popup.visible and _kind == "cat":
 		popup.visible = false
 		return
+	_kind = "cat"
+	for c in popup.get_children(): c.queue_free()
+	_popup_size(940, 670)
+	var v := VBoxContainer.new()
+	popup.add_child(v)
+	var h := HBoxContainer.new()
+	v.add_child(h)
+	var tl := Label.new()
+	tl.text = "Каталог: %d готовых аппаратов" % P.PRESETS.size()
+	tl.add_theme_font_size_override("font_size", 21)
+	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(tl)
+	var x := Button.new()
+	x.text = "Закрыть"
+	x.custom_minimum_size.y = 42
+	x.pressed.connect(func(): popup.visible = false)
+	h.add_child(x)
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.scroll_deadzone = 14
+	v.add_child(sc)
+	var g := VBoxContainer.new()
+	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_theme_constant_override("separation", 6)
+	sc.add_child(g)
+	for i in P.CATS.size():
+		var l := Label.new()
+		l.text = P.CATS[i]
+		l.add_theme_color_override("font_color", ACC)
+		g.add_child(l)
+		var gr := GridContainer.new()
+		gr.columns = 3
+		gr.add_theme_constant_override("h_separation", 6)
+		gr.add_theme_constant_override("v_separation", 6)
+		g.add_child(gr)
+		for n: String in P.PRESETS:
+			if P.PRESETS[n]._c != i: continue
+			var b := Button.new()
+			b.text = n + "\n" + P.PRESETS[n]._d
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.add_theme_font_size_override("font_size", 14)
+			b.clip_text = true
+			b.custom_minimum_size = Vector2(0, 62)
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.mouse_filter = Control.MOUSE_FILTER_PASS
+			b.pressed.connect(func(): _use(P.preset(n)))
+			gr.add_child(b)
+	popup.visible = true
+
+var _kind := ""
+func _projects() -> void:
+	if popup.visible and _kind == "proj":
+		popup.visible = false
+		return
+	_kind = "proj"
+	_popup_size(620, 540)
 	for c in popup.get_children(): c.queue_free()
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
@@ -484,13 +592,7 @@ func _projects() -> void:
 		b.custom_minimum_size.y = 46
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
-			var env := {}
-			for p in P.TABS[-1][1]: env[p.k] = d[p.k]
-			d = clean(get_d.call())
-			d.merge(env, true)
-			popup.visible = false
-			_dirty = true
-			_list())
+			_use(get_d.call()))
 		r.add_child(b)
 		if own:
 			var del := Button.new()
@@ -500,7 +602,10 @@ func _projects() -> void:
 				_save()
 				r.queue_free())
 			r.add_child(del)
+	if saved.size() - int(saved.has("__last")) == 0:
+		var em := Label.new()
+		em.text = "Пока пусто. Собери аппарат и сохрани его здесь."
+		g.add_child(em)
 	for n in saved:
 		if n != "__last": item.call(n, func(): return saved[n], true)
-	for n in P.PRESETS: item.call(n, func(): return P.preset(n), false)
 	popup.visible = true

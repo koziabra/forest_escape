@@ -79,7 +79,7 @@ func setup(design: Dictionary, stats: Dictionary, wd: Object) -> void:
 	_g = d.grav
 	_i = s.inertia
 	for i in int(s.n):
-		w.append(0.0); temp.append(d.temp); alive.append(true); duty.append(0.0); thrust.append(0.0)
+		w.append(0.0); temp.append(d.temp); alive.append(true); duty.append(0.0); thrust.append(0.0); _qr.append(0.0); _iv_m.append(0.0)
 	if s.get("clash", false):
 		for i in int(s.n):
 			alive[i] = i % 2 == 0
@@ -130,6 +130,7 @@ func setup(design: Dictionary, stats: Dictionary, wd: Object) -> void:
 		_wc = 7.0
 		_add_box(Vector3(s.body, s.body, d.fus_len), Vector3(0, 0, s.nose + d.fus_len * 0.5))
 		_add_box(Vector3(d.span, 0.03, s.mac), Vector3(0, 0, d.span * 0.25 * tan(deg_to_rad(d.sweep)) - s.zcg))
+		if s.lay == "tandem": _add_box(Vector3(d.span, 0.03, s.mac), Vector3(0, 0, s.ws[1].z - s.zcg))
 
 func _add_box(sz: Vector3, p: Vector3) -> void:
 	var c := CollisionShape3D.new()
@@ -219,6 +220,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			else:
 				var ti: float = deg_to_rad(d.tilt)
 				var tv := Vector3(0, th * cos(ti), -th * sin(ti))
+				if i == 1 and s.lay == "tri": tv = Vector3(th * sin(_tri), th * cos(_tri), 0)
 				# сопротивление диска винта поперечному потоку
 				var side := Vector3(va.x, 0, va.z)
 				tv -= side * (w[i] * s.kf * s.D * 0.16 if s.prop else 0.0)
@@ -258,8 +260,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	st.angular_velocity = b * om
 	_last_v = v
 
-var _qr := PackedFloat64Array([0, 0, 0, 0, 0, 0, 0, 0])
-var _iv_m := PackedFloat64Array([0, 0, 0, 0, 0, 0, 0, 0])
+var _tri := 0.0        # наклон хвостового мотора трикоптера
+var _qr := PackedFloat64Array()
+var _iv_m := PackedFloat64Array()
 
 func _fuel_ok() -> bool:
 	return soc > 0.0 if s.eng <= 1 else fuel > 0.0
@@ -311,7 +314,7 @@ func _motors(h: float, va: Vector3, om: Vector3, b: Basis, fu: bool) -> float:
 			fuel -= q * wi * 0.55 / 1000.0 / 3600.0 * h + (0.02 * s.pmax * h * 1.5e-7)
 		wi = maxf(wi, 0.0)
 		w[i] = wi
-		var th: float = s.kf * wi * wi * tm * Design.tip_loss(s, wi) if alive[i] else 0.0
+		var th: float = s.kf * wi * wi * tm * Design.tip_loss(s, wi) * (0.82 if s.get("coax", false) and i % 2 == 1 else 1.0) if alive[i] else 0.0
 		if not s.plane and alive[i]:
 			var R: float = s.D * 0.5
 			var hh := maxf(agl + (b * p).y, R * 0.6)
@@ -398,6 +401,13 @@ func _copter_fc(dt: float, c: Array, b: Basis, v: Vector3, om: Vector3, pos: Vec
 	if lowthr: tq *= 0.2
 	# микшер
 	var kqf: float = s.kq / s.kf if s.prop else 0.0
+	var tri: bool = s.lay == "tri"
+	if tri: # рыскание создаёт сервопривод, наклоняя задний мотор
+		var react := 0.0
+		for q in _qr: react += q
+		var want := asin(clampf((tq.y - react) / maxf(s.mpos[1].z * thrust[1], 0.01), -0.6, 0.6))
+		_tri = move_toward(_tri, 0.0 if lowthr else want, 9.0 * dt)
+		tq.y = 0.0
 	var fr: Array[float] = []
 	var ymax := 0.0
 	for i in n:
@@ -440,7 +450,10 @@ func _plane_fc(dt: float, c: Array, b: Basis, v: Vector3, om: Vector3, pos: Vect
 		var pit := asin(clampf(-b.z.y, -1.0, 1.0))
 		var rol := atan2(-b.x.y, b.y.y)
 		var want_r: float = sr * deg_to_rad(d.ang)
-		var want_p: float = sp * deg_to_rad(28.0) + deg_to_rad(2.5)
+		var want_p: float = sp * deg_to_rad(28.0)
+		if mode == 1: # угол, при котором крыло на этой скорости держит вес, плюс лёгкий набор
+			var hold: float = mass * _g / (0.5 * s.rho * va * va * s.lift_a) - s.lift_0
+			want_p += clampf(hold, deg_to_rad(-3), deg_to_rad(12)) + deg_to_rad(1.0)
 		if mode == 2:
 			if absf(sp) > 0.06:
 				_hold_h = pos.y + v.y * 0.8
@@ -492,7 +505,7 @@ func _aero(_f: Vector3, _q: Vector3, va: Vector3, om: Vector3, h: float) -> void
 	var fwd := Vector3(0, 0, -1)
 	var st_any := 0
 	var slip: float = 0.0
-	if s.prop and thrust[0] > 0.0 and int(d.eng_pos) != 1: # обдув хвоста винтом
+	if s.prop and thrust[0] > 0.0 and int(d.eng_pos) in [0, 2]: # обдув хвоста винтом
 		slip = sqrt(maxf(va.z * va.z + 2.0 * thrust[0] / (s.rho * PI * 0.25 * s.D * s.D), 0.0)) - absf(va.z)
 	for e: Dictionary in s.el:
 		if e.wing != 0.0 and not wing_ok[e.wing] and absf(e.p.x) > d.span * 0.1:
@@ -507,7 +520,6 @@ func _aero(_f: Vector3, _q: Vector3, va: Vector3, om: Vector3, h: float) -> void
 		var al := atan2(-wn, u)
 		if e.dw > 0.0: al -= eps
 		var ctl: float = e.ail * ail * df - e.ele * ele * df - e.rud * rud * df
-		if e.rud != 0.0: ctl = e.rud * rud * df * -1.0
 		var ac: float = al + e.a0 + ctl
 		var stall: float = smoothstep(e.st - 0.035, e.st + 0.10, absf(al + e.a0 * 0.5 + ctl * 0.4))
 		var cl: float = lerpf(e.a * ac, 1.05 * sin(2.0 * al) + ctl * 0.4, stall)
