@@ -1,0 +1,569 @@
+extends RigidBody3D
+## Физика полёта. Внутри каждого шага движка делаются 4 подшага (480 Гц):
+## электромоторы (ток, противо-ЭДС, нагрев, просадка батареи), винты (тяга и момент от скорости набегания),
+## экранный эффект, вихревое кольцо, гироскопический момент, крыло по полосам со срывом потока.
+
+const Design := preload("res://scripts/design.gd")
+const SUB := 4
+
+signal crashed(dv: float)
+signal prop_broken(i: int, pos: Vector3)
+signal wing_broken
+signal motor_burnt(i: int)
+
+var d: Dictionary
+var s: Dictionary
+var world: Object            # height(x, z), wind_at(pos, t)
+var model: Node3D
+
+# пульт: газ 0..1, остальное -1..1
+var in_thr := 0.0
+var in_yaw := 0.0
+var in_pitch := 0.0          # + нос вниз / вперёд
+var in_roll := 0.0           # + вправо
+var mode := 2
+var armed := false
+var flying := false
+
+# состояние
+var w: PackedFloat64Array = []        # обороты, рад/с
+var temp: PackedFloat64Array = []
+var alive: Array[bool] = []
+var duty: PackedFloat64Array = []
+var thrust: PackedFloat64Array = []
+var soc := 1.0
+var fuel := 0.0
+var ibat := 0.0
+var vbat := 0.0
+var t := 0.0
+var wind := Vector3.ZERO
+var airspeed := 0.0
+var gload := 1.0
+var agl := 0.0
+var alpha := 0.0
+var stalled := false
+var wing_ok := {-1.0: true, 1.0: true}
+var ail := 0.0
+var ele := 0.0
+var rud := 0.0
+var signal_q := 1.0
+var dead := false
+
+var _last_v := Vector3.ZERO
+var _int := Vector3.ZERO
+var _prev_om := Vector3.ZERO
+var _dterm := Vector3.ZERO
+var _hist: Array = []
+var _hold := Vector3.ZERO
+var _hold_ok := false
+var _hold_y := 0.0
+var _hold_h := 0.0
+var _iv := 0.0
+var _ivel := Vector3.ZERO
+var _aclp := 0.0
+var _clw := 0.0
+var _wc := 20.0
+var _sx := 1.0
+var _sz := 1.0
+var _g := 9.81
+var _i := Vector3.ONE
+var _buf := 0.0
+var _buf_dir := Vector3.ZERO
+var home := Vector3.ZERO
+
+func setup(design: Dictionary, stats: Dictionary, wd: Object) -> void:
+	d = design
+	s = stats
+	world = wd
+	mode = int(d.mode)
+	_g = d.grav
+	_i = s.inertia
+	for i in int(s.n):
+		w.append(0.0); temp.append(d.temp); alive.append(true); duty.append(0.0); thrust.append(0.0)
+	if s.get("clash", false):
+		for i in int(s.n):
+			alive[i] = i % 2 == 0
+	soc = s.soc0
+	fuel = s.fuel0
+	vbat = s.vfull
+	mass = s.mass
+	inertia = s.inertia
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3.ZERO
+	custom_integrator = true
+	continuous_cd = true
+	contact_monitor = true
+	max_contacts_reported = 4
+	can_sleep = false
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	linear_damp = 0.0
+	angular_damp = 0.0
+	physics_material_override = PhysicsMaterial.new()
+	physics_material_override.friction = 0.7
+	physics_material_override.bounce = 0.15
+	if not s.plane:
+		# постоянная времени мотора определяет, насколько резким может быть регулятор
+		var tau: float = 0.05
+		if s.eng <= 1:
+			var wh: float = sqrt(s.mass * _g / s.n / s.kf)
+			tau = s.j / (s.kt * s.kt / s.r + 2.0 * s.kq * wh)
+		elif s.eng == 2: tau = 0.35
+		else: tau = s.lag
+		_wc = clampf(0.42 / (tau + 0.006), 1.2, 26.0)
+		_sx = 0.0
+		_sz = 0.0
+		for p: Vector3 in s.mpos:
+			_sx += p.z * p.z
+			_sz += p.x * p.x
+		_add_box(Vector3(s.body, s.body * 0.8, s.body * 1.4), Vector3.ZERO)
+		for p: Vector3 in s.mpos:
+			var c := CollisionShape3D.new()
+			var sh := SphereShape3D.new()
+			sh.radius = maxf(s.body * 0.14, 0.018)
+			c.shape = sh
+			c.position = p + Vector3(0, 0.01, 0)
+			add_child(c)
+		if d.gear == 1:
+			_add_box(Vector3(s.body * 1.2, 0.01, s.body * 1.2), Vector3(0, -s.body * 0.4 - s.body * 0.35, 0))
+	else:
+		_wc = 7.0
+		_add_box(Vector3(s.body, s.body, d.fus_len), Vector3(0, 0, s.nose + d.fus_len * 0.5))
+		_add_box(Vector3(d.span, 0.03, s.mac), Vector3(0, 0, d.span * 0.25 * tan(deg_to_rad(d.sweep)) - s.zcg))
+
+func _add_box(sz: Vector3, p: Vector3) -> void:
+	var c := CollisionShape3D.new()
+	var b := BoxShape3D.new()
+	b.size = sz.max(Vector3.ONE * 0.02)
+	b.margin = minf(0.04, sz[sz.min_axis_index()] * 0.2)
+	c.shape = b
+	c.position = p
+	add_child(c)
+
+func start(pos: Vector3, yaw: float = 0.0) -> void:
+	home = pos
+	global_transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+
+func launch() -> void:
+	armed = true
+	freeze = false
+	flying = true
+	if s.plane:
+		var v: float = maxf(s.v_stall * 1.45, 10.0)
+		linear_velocity = -global_basis.z * v
+		_last_v = linear_velocity
+		_hold_h = global_position.y + 25.0
+		in_thr = maxf(in_thr, 0.8)
+		for i in w.size():
+			w[i] = Design.static_point(s, 0.8).w
+			thrust[i] = 0.5 * s.fmax
+
+func blast(impulse: Vector3) -> void:
+	_buf_dir += impulse / mass
+
+func _expo(x: float) -> float:
+	var e: float = d.expo / 100.0
+	return x * (1.0 - e) + x * x * x * e
+
+func _wrap_ctrl(dt: float) -> Array:
+	_hist.append([t, in_thr, in_yaw, in_pitch, in_roll])
+	var out: Array = _hist[0]
+	while _hist.size() > 1 and _hist[1][0] <= t - d.late / 1000.0:
+		_hist.pop_front()
+		out = _hist[0]
+	return out
+
+func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
+	if not flying:
+		return
+	var dt := st.step
+	t += dt
+	var b := st.transform.basis.orthonormalized()
+	var v := st.linear_velocity
+	var om := b.inverse() * st.angular_velocity
+	var pos := st.transform.origin
+	# удар: скачок скорости, который внёс решатель столкновений
+	if st.get_contact_count() > 0:
+		var dv := (v - _last_v).length()
+		if dv > 1.0:
+			_impact(dv, st, b)
+	if _buf_dir != Vector3.ZERO:
+		v += _buf_dir
+		om += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _buf_dir.length() * 1.5
+		if _buf_dir.length() > s.strength * 1.5:
+			_break_random()
+		_buf_dir = Vector3.ZERO
+	wind = world.wind_at(pos, t)
+	agl = pos.y - world.height(pos.x, pos.z)
+	var c := _wrap_ctrl(dt)
+	var fu := _fuel_ok()
+	if s.plane:
+		_plane_fc(dt, c, b, v, om, pos)
+	else:
+		_copter_fc(dt, c, b, v, om, pos)
+	var h := dt / SUB
+	var v0 := v
+	var isum := 0.0
+	for k in SUB:
+		var va := b.inverse() * (v - wind)       # скорость относительно воздуха в осях аппарата
+		var f := Vector3.ZERO
+		var tq := Vector3.ZERO
+		isum += _motors(h, va, om, b, fu)
+		for i in w.size():
+			var th: float = thrust[i]
+			var p: Vector3 = s.mpos[i]
+			if s.plane:
+				f.z -= th
+				tq += p.cross(Vector3(0, 0, -th))
+				tq.z += _qr[i]
+			else:
+				var ti: float = deg_to_rad(d.tilt)
+				var tv := Vector3(0, th * cos(ti), -th * sin(ti))
+				# сопротивление диска винта поперечному потоку
+				var side := Vector3(va.x, 0, va.z)
+				tv -= side * (w[i] * s.kf * s.D * 0.16 if s.prop else 0.0)
+				f += tv
+				tq += p.cross(tv)
+				tq.y += _qr[i]
+			if s.prop: # гироскопический момент винта
+				var L: float = s.j * w[i] * s.spin[i]
+				tq -= om.cross(Vector3(0, 0, -L) if s.plane else Vector3(0, L, 0))
+		if s.plane:
+			_aero(f, tq, va, om, h)
+			f += _af
+			tq += _at
+		else:
+			var q: Vector3 = Vector3(va.x * absf(va.x), va.y * absf(va.y), va.z * absf(va.z)) * s.area * (0.5 * s.rho * s.cd)
+			f -= q
+			tq -= om * om.length() * s.rho * pow(s.extent.x, 5) * 0.08 + om * s.rho * va.length() * pow(s.extent.x, 4) * 0.05
+			tq += Vector3(-q.z, 0, q.x) * s.body * 0.06
+		var a := b * f / mass + Vector3(0, -_g, 0)
+		v += a * h
+		om += (tq - om.cross(_i * om)) / _i * h
+		if om.length() > 60.0:
+			om = om.normalized() * 60.0
+		if om.length_squared() > 1e-9:
+			b = (b * Basis(om.normalized(), om.length() * h)).orthonormalized()
+	var acc := (v - v0) / dt + Vector3(0, _g, 0)
+	gload = lerpf(gload, acc.dot(b.y) / _g, 0.15)
+	ibat = isum / SUB
+	if s.eng <= 1:
+		soc -= ibat * dt / 3600.0 / s.ah
+	if s.plane and t > 0.5 and absf(gload) > s.glim and wing_ok[1.0] and wing_ok[-1.0]:
+		_break_wing(1.0 if randf() > 0.5 else -1.0)
+	airspeed = (v - wind).length()
+	if s.eng <= 1:
+		_thermal(dt)
+	st.linear_velocity = v
+	st.angular_velocity = b * om
+	_last_v = v
+
+var _qr := PackedFloat64Array([0, 0, 0, 0, 0, 0, 0, 0])
+var _iv_m := PackedFloat64Array([0, 0, 0, 0, 0, 0, 0, 0])
+
+func _fuel_ok() -> bool:
+	return soc > 0.0 if s.eng <= 1 else fuel > 0.0
+
+func _motors(h: float, va: Vector3, om: Vector3, b: Basis, fu: bool) -> float:
+	var itot := 0.0
+	var eng: int = s.eng
+	if eng <= 1:
+		vbat = maxf(Design.ocv(s.chem, soc) * s.cells - ibat * s.rb, 0.0)
+	for i in w.size():
+		var u: float = clampf(duty[i], 0.0, 1.0) if armed and alive[i] and fu else 0.0
+		if eng == 3:
+			var tgt: float = s.jet * u * maxf(1.0 + va.z / 900.0 if s.plane else 1.0, 0.1)
+			thrust[i] += (tgt - thrust[i]) * minf(h / (s.lag * (1.5 if tgt > thrust[i] else 0.8)), 1.0)
+			fuel -= thrust[i] * 4.4e-5 * h
+			_qr[i] = 0.0
+			continue
+		var wi := w[i]
+		var p: Vector3 = s.mpos[i]
+		var n: float = wi / TAU
+		# осевая скорость набегания (положительна по направлению тяги)
+		var vl := va + om.cross(p)
+		var vax: float = -vl.z if s.plane else vl.y
+		var r: float = clampf(vax / maxf(n * s.D, 0.5) / s.j0, -0.6, 1.4)
+		var tm := 1.0 - 0.4 * r - 0.6 * r * absf(r)
+		var qm := maxf(1.0 + 0.1 * r - 0.9 * r * absf(r), 0.08) if r > 0.0 else 1.0 - 0.15 * r
+		var kq: float = s.kq * qm if alive[i] else s.kq * 0.05
+		if eng <= 1:
+			var vm := vbat * u
+			var a: float = s.kt * s.kt / s.r
+			var cur: float = (vm - s.kt * wi) / s.r
+			var fr: float = s.q0 * clampf(wi / 20.0, 0.0, 1.0)
+			if u <= 0.0 and not armed: # обмотки разомкнуты
+				wi = (wi - h / s.j * fr) / (1.0 + h / s.j * kq * wi)
+				cur = 0.0
+			elif cur > s.esc:
+				cur = s.esc
+				wi = (wi + h / s.j * (s.kt * cur - fr)) / (1.0 + h / s.j * kq * wi)
+			else:
+				wi = (wi + h / s.j * (s.kt * vm / s.r - fr)) / (1.0 + h / s.j * (a + kq * wi))
+				cur = maxf((vm - s.kt * wi) / s.r, 0.0)
+			_iv_m[i] = cur
+			itot += cur * u
+		else:
+			var q: float = Design.ice_torque(s, u, wi) if u > 0.0 else 0.0
+			if u > 0.0 and wi < s.wr * 0.18:
+				q = maxf(q, s.qmax * 0.35) # стартер
+			wi += h / s.j * (q - kq * wi * wi)
+			fuel -= q * wi * 0.55 / 1000.0 / 3600.0 * h + (0.02 * s.pmax * h * 1.5e-7)
+		wi = maxf(wi, 0.0)
+		w[i] = wi
+		var th: float = s.kf * wi * wi * tm * Design.tip_loss(s, wi) if alive[i] else 0.0
+		if not s.plane and alive[i]:
+			var R: float = s.D * 0.5
+			var hh := maxf(agl + (b * p).y, R * 0.6)
+			if b.y.y > 0.6 and hh < R * 5.0:       # влияние земли (Чизмен-Беннет)
+				th *= minf(1.0 / (1.0 - pow(R / (4.0 * hh), 2.0)), 1.22)
+			var vi := sqrt(maxf(th, 0.0) / (2.0 * s.rho * PI * R * R)) + 0.1
+			var x := -vax / vi                      # спуск в собственную струю: вихревое кольцо
+			var side := Vector2(vl.x, vl.z).length() / vi
+			if x > 0.5 and x < 2.2:
+				var k := smoothstep(0.5, 1.1, x) * (1.0 - smoothstep(1.6, 2.2, x)) * clampf(1.2 - side, 0.0, 1.0)
+				th *= 1.0 - k * (0.22 + 0.16 * sin(t * 31.0 + i * 2.1) + 0.1 * sin(t * 57.0 + i * 4.0))
+		thrust[i] = th
+		_qr[i] = -s.spin[i] * kq * wi * wi * (1.0 if not s.plane else -1.0)
+	return itot
+
+func _thermal(dt: float) -> void:
+	for i in w.size():
+		var cur := _iv_m[i]
+		var loss: float = cur * cur * s.r + s.q0 * w[i]
+		var wash: float = 0.25 + 0.75 * clampf(w[i] / (s.rpm * TAU / 60.0 + 1.0), 0.0, 1.0) + airspeed * 0.01
+		temp[i] += (loss - (temp[i] - d.temp) * s.cool * wash) / s.heat * dt
+		if alive[i] and temp[i] > d.tmax:
+			alive[i] = false
+			motor_burnt.emit(i)
+
+# ---------------------------------------------------------------- автопилот коптера
+func _copter_fc(dt: float, c: Array, b: Basis, v: Vector3, om: Vector3, pos: Vector3) -> void:
+	var n := w.size()
+	var yaw_r: float = -_expo(c[2]) * deg_to_rad(d.yrate)
+	var sp := Vector3.ZERO
+	var fmax_t: float = s.fmax * n
+	var up_ok := maxf(b.y.y, 0.35)
+	var tot: float = c[1] * c[1] * fmax_t if mode < 2 else 0.0
+	var yawb := Basis(Vector3.UP, atan2(b.z.x, b.z.z) if absf(b.z.y) < 0.98 else 0.0)
+	if mode == 0:
+		sp = Vector3(-_expo(c[3]), 0, -_expo(c[4])) * deg_to_rad(d.rate)
+	else:
+		var tilt := Vector2(c[4], c[3]) * tan(deg_to_rad(d.ang))
+		if mode == 2:
+			# удержание позиции и высоты
+			var rel := yawb.inverse() * v
+			var want := Vector3(_expo(c[4]), 0, -_expo(c[3])) * float(d.vmax)
+			var free := Vector2(c[4], c[3]).length() < 0.06
+			if free and not _hold_ok and Vector2(v.x, v.z).length() < 1.5:
+				_hold = pos; _hold_ok = true; 
+			if not free: _hold_ok = false
+			if _hold_ok:
+				want = (yawb.inverse() * (_hold - pos)).limit_length(3.0) * 0.8
+			var er := want - rel
+			er.y = 0
+			_ivel = (_ivel + er * dt * 0.5).limit_length(tan(deg_to_rad(d.ang)) * 0.7 * _g)
+			var acc := er * 1.6 + _ivel
+			tilt = Vector2(acc.x, -acc.z) / _g
+			var stick: float = c[1] * 2.0 - 1.0
+			var vs := 0.0
+			if absf(stick) > 0.08:
+				vs = stick * (6.0 if stick > 0 else 3.5)
+				_hold_y = pos.y
+			else:
+				vs = clampf((_hold_y - pos.y) * 1.2, -2.0, 2.0)
+			var ev := vs - v.y
+			_iv = clampf(_iv + ev * dt * 2.5, -_g * 0.7, _g * 0.7)
+			tot = mass * maxf(_g + ev * 4.0 + _iv, 0.0) / up_ok
+			if agl < s.body + 0.25 and stick < -0.5:
+				tot = 0.0
+				_iv = 0.0
+		tilt = tilt.limit_length(tan(deg_to_rad(d.ang)))
+		var des := (yawb * Vector3(tilt.x, 1.0, -tilt.y)).normalized()
+		var e := Vector3.UP.cross(b.inverse() * des)
+		if (b.inverse() * des).y < 0: e = e.normalized()
+		sp = Vector3(e.x, 0, e.z) * minf(_wc * 0.4, 7.0)
+		sp = sp.limit_length(deg_to_rad(maxf(d.rate, 60.0)))
+	# разворот вокруг вертикали
+	sp += (b.inverse() * Vector3.UP if mode > 0 else Vector3.UP) * yaw_r
+	var err := sp - om
+	var lowthr := tot < mass * _g * 0.12 and agl < 0.6
+	_int = Vector3.ZERO if lowthr else (_int + err * dt * _wc * 0.6).clamp(Vector3.ONE * -4.0, Vector3.ONE * 4.0)
+	_dterm = _dterm.lerp((om - _prev_om) / dt, 0.25)
+	_prev_om = om
+	var kp: float = d.kp / 100.0
+	var ac: Vector3 = err * _wc * kp + _int * _wc * 0.5 * (d.ki / 100.0) - _dterm * 0.12 * (d.kd / 100.0)
+	ac.y = (err.y * minf(_wc * 0.35, 6.0) + _int.y * 1.0 * (d.ki / 100.0)) * d.ky / 100.0
+	var tq := ac * _i + om.cross(_i * om)
+	if lowthr: tq *= 0.2
+	# микшер
+	var kqf: float = s.kq / s.kf if s.prop else 0.0
+	var fr: Array[float] = []
+	var ymax := 0.0
+	for i in n:
+		ymax = maxf(ymax, absf(tq.y / (n * kqf + 1e-6)) if s.prop else 0.0)
+	var ylim: float = s.fmax * 0.18
+	var ys := minf(1.0, ylim / maxf(ymax, 1e-6))
+	var lo := 1e9
+	var hi := -1e9
+	for i in n:
+		var p: Vector3 = s.mpos[i]
+		var f: float = -tq.x * p.z / _sx + tq.z * p.x / _sz
+		if s.prop: f -= s.spin[i] * tq.y / (n * kqf) * ys
+		fr.append(f)
+		lo = minf(lo, f)
+		hi = maxf(hi, f)
+	var rng := hi - lo
+	var k := minf(1.0, s.fmax / maxf(rng, 1e-6))
+	var base := tot / n
+	base = clampf(base, minf(-lo * k, s.fmax * 0.5) if not lowthr else 0.0, maxf(s.fmax - hi * k, 0.0))
+	var vr: float = s.vfull / maxf(vbat, 1.0) if s.eng <= 1 else 1.0
+	for i in n:
+		var x: float = clampf((base + fr[i] * k) / s.fmax, 0.0, 1.0)
+		duty[i] = clampf((sqrt(x) if s.prop else x) * lerpf(1.0, vr, 0.5), 0.045 if s.eng != 3 else 0.0, 1.0)
+
+# ---------------------------------------------------------------- автопилот самолёта
+func _plane_fc(dt: float, c: Array, b: Basis, v: Vector3, om: Vector3, pos: Vector3) -> void:
+	var va: float = maxf((v - wind).length(), 3.0)
+	var qs: float = clampf(pow(s.vcruise / va, 2.0), 0.15, 4.0)
+	var thr: float = c[1]
+	var ae := 0.0
+	var aa := 0.0
+	var ar := 0.0
+	var sr := _expo(c[4])
+	var sp := -_expo(c[3])       # на себя = нос вверх
+	if mode == 0:
+		aa = sr
+		ae = sp + _trim(va)
+		ar = c[2]
+	else:
+		var pit := asin(clampf(-b.z.y, -1.0, 1.0))
+		var rol := atan2(-b.x.y, b.y.y)
+		var want_r: float = sr * deg_to_rad(d.ang)
+		var want_p: float = sp * deg_to_rad(28.0) + deg_to_rad(2.5)
+		if mode == 2:
+			if absf(sp) > 0.06:
+				_hold_h = pos.y + v.y * 0.8
+				want_p = sp * deg_to_rad(25.0)
+			else:
+				var vs := clampf((_hold_h - pos.y) * 0.5, -5.0, 0.16 * s.vcruise + 1.0)
+				_iv = clampf(_iv + (vs - v.y) * dt * 0.012, -0.2, 0.25)
+				want_p = clampf((vs - v.y) / va * 1.0 + vs / va + _iv, deg_to_rad(-20), deg_to_rad(20))
+			# автомат тяги
+			var vt: float = s.vcruise * (0.6 + 0.4 * c[1] * 2.0)
+			vt = clampf(maxf(vt, s.v_stall * 1.25 / sqrt(maxf(cos(rol), 0.4))), 0.0, s.vtop)
+			_ivel.x = clampf(_ivel.x + (vt - va) * dt * 0.04, -0.3, 0.8)
+			thr = clampf(0.2 + (vt - va) * 0.12 + _ivel.x + maxf(want_p, 0.0), 0.0, 1.0)
+		if va < s.v_stall * 1.15: want_p = minf(want_p, deg_to_rad(-3.0))
+		var rr := clampf((want_r - rol) * 3.0, -1, 1) * deg_to_rad(d.rate)
+		var pr := (want_p - pit) * 2.5 + _g / va * tan(clampf(rol, -1.2, 1.2)) * sin(rol)
+		pr = clampf(pr, -deg_to_rad(d.rate) * 0.5, deg_to_rad(d.rate) * 0.5)
+		var er := rr + om.z          # крен вправо = отрицательная ось z
+		var ep := pr - om.x
+		var kp: float = d.kp / 100.0
+		_int.x = clampf(_int.x + ep * dt * 1.2 * (d.ki / 100.0), -1, 1)
+		_int.z = clampf(_int.z + er * dt * 0.5 * (d.ki / 100.0), -0.5, 0.5)
+		aa = (er * 0.22 * kp + _int.z) * qs
+		ae = (ep * 0.45 * kp + _int.x) * qs - om.x * 0.05 * (d.kd / 100.0) * qs
+		var yr := -_g / va * sin(rol)
+		ar = c[2] * 0.8 + (om.y - yr) * 0.25 * (d.ky / 100.0) * qs
+	var step: float = d.servo / d.defl * dt
+	ail = move_toward(ail, clampf(aa, -1, 1), step)
+	ele = move_toward(ele, clampf(ae, -1, 1), step)
+	rud = move_toward(rud, clampf(ar, -1, 1), step)
+	for i in w.size():
+		duty[i] = clampf(thr, 0.06, 1.0)
+
+func _trim(va: float) -> float:
+	var ref: float = s.vcruise
+	return clampf(0.03 + d.cg * 0.006 * pow(ref / va, 2.0), -0.2, 0.5)
+
+# ---------------------------------------------------------------- аэродинамика крыла
+var _af := Vector3.ZERO
+var _at := Vector3.ZERO
+
+func _aero(_f: Vector3, _q: Vector3, va: Vector3, om: Vector3, h: float) -> void:
+	var F := Vector3.ZERO
+	var M := Vector3.ZERO
+	var df: float = deg_to_rad(d.defl)
+	var eps: float = 2.0 * _clw / (PI * s.ar)
+	var clsum := 0.0
+	var cnt := 0
+	var fwd := Vector3(0, 0, -1)
+	var st_any := 0
+	var slip: float = 0.0
+	if s.prop and thrust[0] > 0.0 and int(d.eng_pos) != 1: # обдув хвоста винтом
+		slip = sqrt(maxf(va.z * va.z + 2.0 * thrust[0] / (s.rho * PI * 0.25 * s.D * s.D), 0.0)) - absf(va.z)
+	for e: Dictionary in s.el:
+		if e.wing != 0.0 and not wing_ok[e.wing] and absf(e.p.x) > d.span * 0.1:
+			continue
+		var vl: Vector3 = va + om.cross(e.p)
+		var nr: Vector3 = e.n
+		var u := -vl.z
+		if e.wing == 0.0: u += slip * 0.5
+		var wn := vl.dot(nr)
+		var v2 := u * u + wn * wn
+		if v2 < 0.04: continue
+		var al := atan2(-wn, u)
+		if e.dw > 0.0: al -= eps
+		var ctl: float = e.ail * ail * df - e.ele * ele * df - e.rud * rud * df
+		if e.rud != 0.0: ctl = e.rud * rud * df * -1.0
+		var ac: float = al + e.a0 + ctl
+		var stall: float = smoothstep(e.st - 0.035, e.st + 0.10, absf(al + e.a0 * 0.5 + ctl * 0.4))
+		var cl: float = lerpf(e.a * ac, 1.05 * sin(2.0 * al) + ctl * 0.4, stall)
+		var cd: float = e.cd0 + e.k * cl * cl * (1.0 - stall) + ctl * ctl * 0.12 + stall * (0.1 + 1.7 * pow(sin(al), 2.0))
+		if e.wing != 0.0:
+			clsum += cl
+			cnt += 1
+			if stall > 0.5: st_any += 1
+		var V := sqrt(v2)
+		var q: float = 0.5 * s.rho * v2 * e.s
+		var lift := (nr * u - fwd * wn) / V
+		var drag := -(fwd * u + nr * wn) / V
+		var ff := lift * (q * cl) + drag * (q * cd)
+		F += ff
+		M += e.p.cross(ff)
+	_clw = lerpf(_clw, clsum / maxi(cnt, 1), minf(h * 60.0, 1.0))
+	stalled = st_any >= 3
+	alpha = atan2(-va.y, -va.z)
+	# фюзеляж
+	F -= Vector3(va.x * absf(va.x) * s.fus_side, va.y * absf(va.y) * s.fus_side * 0.8, va.z * absf(va.z) * s.fus_cda) * 0.5 * s.rho
+	_af = F
+	_at = M
+
+# ---------------------------------------------------------------- повреждения
+func _impact(dv: float, st: PhysicsDirectBodyState3D, b: Basis) -> void:
+	crashed.emit(dv)
+	if dv > s.strength:
+		var lp := b.inverse() * (st.get_contact_local_position(0) - st.transform.origin)
+		if s.plane:
+			if absf(lp.x) > d.span * 0.12 or dv > s.strength * 2.0:
+				_break_wing(signf(lp.x + 0.001))
+			if dv > s.strength * 1.5:
+				for i in alive.size(): _break_prop(i)
+		else:
+			for i in alive.size():
+				if (s.mpos[i] as Vector3).distance_to(lp) < s.extent.x * (0.6 + dv / s.strength * 0.35):
+					_break_prop(i)
+		if dv > s.strength * 2.2:
+			dead = true
+			armed = false
+
+func _break_prop(i: int) -> void:
+	if alive[i]:
+		alive[i] = false
+		prop_broken.emit(i, s.mpos[i])
+
+func _break_random() -> void:
+	if s.plane: _break_wing([-1.0, 1.0].pick_random())
+	else: _break_prop(randi() % alive.size())
+
+func _break_wing(side: float) -> void:
+	if wing_ok[side]:
+		wing_ok[side] = false
+		wing_broken.emit()
+
+func thrust_ratio() -> PackedFloat64Array:
+	var a := PackedFloat64Array()
+	for x in thrust: a.append(x / s.fmax)
+	return a
