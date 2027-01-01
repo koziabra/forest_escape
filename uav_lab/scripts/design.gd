@@ -88,6 +88,16 @@ static func compute(src: Dictionary) -> Dictionary:
 	s.kq = s.cp0 * s.rho * pow(D, 5) / pow(TAU, 3)     # момент = kq*w²
 	s.kf = s.ct0 * s.rho * pow(D, 4) / pow(TAU, 2)     # тяга = kf*w²
 	s.mmass = mmass
+	# винт как несущий диск: T = ρA(ΩR)²·K·(θ - λ), λ — полный поток сквозь диск. K и θ подобраны так,
+	# чтобы на месте получались ct0 и cp0, а нулевая тяга наступала при поступи j0
+	var ct: float = s.ct0 * 4.0 / pow(PI, 3.0)
+	var lam: float = sqrt(ct / 2.0)
+	var cps: float = s.cp0 * 4.0 / pow(PI, 4.0)
+	s.rA = PI * D * D * 0.25
+	s.rth = maxf(s.j0 / PI, lam * 1.3)
+	s.rK = ct / (s.rth - lam)
+	s.cpp = maxf(cps - 1.12 * ct * lam, 0.15 * cps)       # профильные потери лопастей
+	s.kap = (cps - s.cpp) / (ct * lam)                    # индуктивные потери сверх идеальных
 	# ---- питание
 	var ch: Array = CHEM[int(d.chem)]
 	var ah: float = d.mah / 1000.0 * d.p
@@ -271,7 +281,7 @@ static func compute(src: Dictionary) -> Dictionary:
 		var cd0: float = s.cd0
 		var lo := 0.0
 		var hi := 400.0
-		for i in 30:
+		for i in 20:
 			var v := (lo + hi) / 2.0
 			var q: float = 0.5 * s.rho * v * v
 			var cl: float = mass * g / (q * s.sw + 0.001)
@@ -351,13 +361,34 @@ static func tip_loss(s: Dictionary, w: float) -> float:
 	var m: float = w * s.D * 0.5 / 340.0
 	return 1.0 - 0.5 * smoothstep(0.85, 1.25, m)
 
-## Тяга на полном газу с учётом скорости полёта (обороты для простоты как на стенде +12%)
+## Винт в осевом потоке v при оборотах w: [тяга, момент]. Скорость отсасывания находится из теоремы импульсов
+static func rotor(s: Dictionary, w: float, v: float) -> Array:
+	var u: float = maxf(w * s.D * 0.5, 0.1)
+	var a: float = u * s.rK
+	var b: float = 2.0 * v + a
+	var c: float = a * (s.rth * u - v)
+	var vi: float = (-b + sqrt(maxf(b * b + 8.0 * c, 0.0))) * 0.25
+	var f: float = s.rho * s.rA * a * (s.rth * u - v - vi) * tip_loss(s, w)
+	return [f, s.rho * s.rA * u * u * s.cpp * s.D * 0.5 + f * (v + s.kap * vi) / maxf(w, 1.0)]
+
+## Тяга на полном газу на скорости v: обороты, при которых момент мотора равен моменту винта
 static func air_thrust(s: Dictionary, v: float) -> float:
-	var full := static_point(s, 1.0)
-	var w: float = full.w
-	var j: float = v / maxf(w * 1.05 / TAU * s.D, 0.1)
-	var r: float = clampf(j / s.j0, 0.0, 1.3)
-	return full.f * 1.05 * (1.0 - 0.4 * r - 0.6 * r * r)
+	var lo := 1.0
+	var hi: float = s.vfull / s.kt if s.eng <= 1 else s.wr * 1.4
+	for k in 16:
+		var w := (lo + hi) * 0.5
+		var q: float
+		if s.eng <= 1:
+			var i := 0.0
+			var vb: float = s.vfull
+			for j in 2:
+				i = clampf((vb - s.kt * w) / s.r, 0.0, s.esc)
+				vb = s.vfull - maxi(s.push.size(), 1) * i * s.rb
+			q = s.kt * i - s.q0
+		else: q = ice_torque(s, 1.0, w)
+		if q > float(rotor(s, w, v)[1]): lo = w
+		else: hi = w
+	return rotor(s, lo, v)[0]
 
 static func _plane(d: Dictionary, s: Dictionary, warn: Array, mpos: Array, spin: Array) -> void:
 	var lay: String = s.lay

@@ -8,8 +8,44 @@ const Fx := preload("res://scripts/fx.gd")
 signal shock_at_camera(kpa: float)
 signal report(text: String)
 
-const N := 257
+const Data := preload("res://scripts/world_data.gd")
+const N := 1025            # карта 8,2 × 8,2 км, точка рельефа каждые 8 м
 const CELL := 8.0
+const EDGE := 3850.0       # дальше связь теряется
+const WATER := -4.0
+const LAKE := Vector3(2000, 0, 1500)
+const AIR := Vector3(-1900, 0, 1100)
+const RUN_DIR := Vector2(0, 1)
+const RUN_HALF := 650.0
+# места: имя, точка, высота площадки, радиус выровненной земли; start — откуда можно взлетать
+const PLACES := [
+	{"id": "range", "n": "Полигон", "p": Vector3(0, 0, 0), "y": 0.0, "flat": 0.0, "start": Vector3(0, 0, 0)},
+	{"id": "air", "n": "Аэродром", "p": AIR, "y": 7.0, "flat": 130.0, "start": Vector3(-1900, 0, 1680)},
+	{"id": "town", "n": "Учебный городок", "p": Vector3(1500, 0, -1300), "y": 12.0, "flat": 230.0, "start": Vector3(1420, 0, -1060)},
+	{"id": "far", "n": "Дальний рубеж", "p": Vector3(-1700, 0, -1500), "y": 15.0, "flat": 260.0, "start": Vector3(-1600, 0, -1230)},
+	{"id": "lake", "n": "Озеро", "p": Vector3(1290, 0, 1160), "y": 3.0, "flat": 60.0, "start": Vector3(1290, 0, 1160)},
+	{"id": "gorge", "n": "Ущелье", "p": Vector3(-560, 0, -1960), "y": 42.0, "flat": 50.0, "start": Vector3(-560, 0, -1960)},
+	{"id": "wind", "n": "Ветряки", "p": Vector3(3050, 0, -450), "y": 0.0, "flat": 0.0},
+	{"id": "mast", "n": "Радиомачта", "p": Vector3(-3000, 0, -250), "y": 0.0, "flat": 0.0},
+]
+const ROADS := [
+	[[17, -290], [60, -430], [150, -650], [420, -860], [800, -980], [1180, -1180], [1500, -1300], [1900, -1290], [2300, -1100], [2750, -760], [3050, -450]],
+	[[150, -650], [-180, -800], [-650, -930], [-1150, -1220], [-1700, -1500], [-2200, -1420], [-2700, -950], [-3000, -250]],
+	[[9, 160], [-60, 380], [-120, 640], [-520, 860], [-1100, 980], [-1560, 1060], [-1830, 1100]],
+	[[-120, 640], [240, 850], [640, 1020], [1000, 1080], [1290, 1160]],
+	[[240, 850], [420, 1250], [420, 1650], [350, 2100], [250, 2500], [500, 2900], [700, 3250]],
+	[[-650, -930], [-760, -1300], [-650, -1650], [-560, -1960]],
+	[[1500, -1060], [1500, -1560]], [[1290, -1300], [1290, -1480], [1710, -1480], [1710, -1120], [1290, -1120], [1290, -1300]],
+]
+var data: Data
+var focus := Vector3.ZERO     # вокруг этой точки деревья твёрдые
+var hour_sun := 1.0
+var _near := {}
+var _solid := {}
+var _forest := PackedByteArray()
+var _tree_ms: Array = []
+var _tshape: CylinderShape3D
+var _rotors: Array = []
 var hm := PackedFloat32Array()
 var d: Dictionary
 var fx: Node3D
@@ -42,6 +78,8 @@ func build(design: Dictionary) -> void:
 	_terrain()
 	_trees()
 	_range()
+	_places()
+	for q in targets: _cull(q)
 	fx = Fx.new()
 	fx.wind = wind0
 	fx.q = [.5, 1.0, 1.5][gfx]
@@ -78,7 +116,7 @@ func _sky() -> void:
 	env.adjustment_saturation = 1.06
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_density = .00016 + pow(d.fog / 100.0, 2.0) * .016
+	env.fog_density = .00012 + pow(d.fog / 100.0, 2.0) * .016
 	env.fog_light_color = Color(.62, .70, .80).lerp(sc, .35) * (day * .92 + .02)
 	env.fog_sun_scatter = .25 * day
 	env.fog_sky_affect = d.fog / 100.0 * .8
@@ -143,77 +181,106 @@ func height(x: float, z: float) -> float:
 	var k := int(fz)
 	var u := fx_ - i
 	var v := fz - k
-	return lerpf(lerpf(hm[k * N + i], hm[k * N + i + 1], u), lerpf(hm[(k + 1) * N + i], hm[(k + 1) * N + i + 1], u), v)
+	# земля состоит из треугольников, высота берётся ровно с них
+	var q := k * N + i
+	var y := hm[q] + u * (hm[q + 1] - hm[q]) + v * (hm[q + N] - hm[q]) if u + v < 1.0 else hm[q + N + 1] + (1.0 - u) * (hm[q + N] - hm[q + N + 1]) + (1.0 - v) * (hm[q + 1] - hm[q + N + 1])
+	return y * CELL
+
+## Уровень воды в этом месте; если сухо — глубоко под землёй
+func water_at(x: float, z: float) -> float:
+	return WATER if height(x, z) < WATER else -1000.0
+
+## Густота леса 0…1
+func forest_at(x: float, z: float) -> float:
+	var i := int(x / 32.0 + 128.0)
+	var k := int(z / 32.0 + 128.0)
+	return _forest[k * 256 + i] / 255.0 if i >= 0 and k >= 0 and i < 256 and k < 256 and not _forest.is_empty() else 0.0
 
 func wind_at(p: Vector3, t: float) -> Vector3:
 	# у земли ветер слабее, порывы — бегущий шум
-	var h := maxf(p.y - height(p.x, p.z), .1)
+	var g := height(p.x, p.z)
+	var h := maxf(p.y - maxf(g, WATER), .1)
 	var k := clampf(pow(h / 10.0, .16), .35, 1.5)
 	var sp := wind0.length()
 	var q := gust * (sp * .55 + .4)
-	return wind0 * k + Vector3(nz.get_noise_3d(p.x + t * 24, p.y, p.z), nz.get_noise_3d(p.y, p.z + t * 28, p.x) * .5, nz.get_noise_3d(p.z, p.x + t * 24, p.y + 99)) * q * 2.4 * clampf(h * .4, .1, 1)
+	# в лесу между стволами почти штиль, над кронами — болтанка
+	var wood := forest_at(p.x, p.z) * (1.0 - smoothstep(7.0, 20.0, h))
+	k *= 1.0 - .7 * wood
+	# склон: с наветренной стороны поток идёт вверх, за гребнем вниз и с завихрениями
+	var gx := (height(p.x + 40, p.z) - height(p.x - 40, p.z)) / 80.0
+	var gz := (height(p.x, p.z + 40) - height(p.x, p.z - 40)) / 80.0
+	var up := (wind0.x * gx + wind0.z * gz) * k * exp(-h / 160.0) * clampf(h / 15.0, 0, 1)
+	var lee := 0.0
+	if sp > .5:
+		var back := p - wind0 / sp * 150.0
+		lee = clampf((height(back.x, back.z) - g - h * .6) / 50.0, 0, 1)
+		k *= 1.0 - .55 * lee
+		up *= 1.0 - .4 * lee
+		q *= 1.0 + 1.3 * lee
+	# термики: солнце греет землю, столбы тёплого воздуха сносит ветром
+	var c := nz.get_noise_2d((p.x - wind0.x * (t * .6 + h * .25)) * .22 + 700.0, (p.z - wind0.z * (t * .6 + h * .25)) * .22)
+	up += hour_sun * (smoothstep(.12, .5, c) * 4.2 - .45) * smoothstep(15.0, 220.0, h) * (1.0 - smoothstep(900.0, 1500.0, h))
+	return wind0 * k + Vector3(0, up, 0) + Vector3(nz.get_noise_3d(p.x + t * 24, p.y, p.z), nz.get_noise_3d(p.y, p.z + t * 28, p.x) * .5, nz.get_noise_3d(p.z, p.x + t * 24, p.y + 99)) * q * 2.4 * clampf(h * .4, .1, 1)
 
 func _terrain() -> void:
-	var n1 := FastNoiseLite.new()
-	n1.frequency = .0016
-	n1.fractal_octaves = 5
-	n1.seed = 11
-	hm.resize(N * N)
-	var img := Image.create(N, N, false, Image.FORMAT_RF)
-	for k in N:
-		for i in N:
-			var x := (i - (N - 1) * .5) * CELL
-			var z := (k - (N - 1) * .5) * CELL
-			var r := Vector2(x, z + 130).length()
-			var f := smoothstep(230.0, 620.0, r)
-			var m := smoothstep(600.0, 1100.0, r)
-			var n := n1.get_noise_2d(x, z)
-			var h := f * (n * 34.0 + 8.0) + m * (absf(n1.get_noise_2d(x + 5000, z)) * 190.0 + 25.0)
-			h += n1.get_noise_2d(x * 9, z * 9) * 1.3 * smoothstep(28.0, 90.0, Vector2(x, z).length())
-			hm[k * N + i] = h
-			img.set_pixel(i, k, Color(h, 0, 0))
-	var vs := PackedVector3Array()
-	var ns := PackedVector3Array()
-	var ix := PackedInt32Array()
-	vs.resize(N * N)
-	ns.resize(N * N)
-	for k in N:
-		for i in N:
-			var q := k * N + i
-			vs[q] = Vector3((i - (N - 1) * .5) * CELL, hm[q], (k - (N - 1) * .5) * CELL)
-			var l := hm[k * N + maxi(i - 1, 0)]
-			var r := hm[k * N + mini(i + 1, N - 1)]
-			var u := hm[maxi(k - 1, 0) * N + i]
-			var b := hm[mini(k + 1, N - 1) * N + i]
-			ns[q] = Vector3(l - r, 2.0 * CELL, u - b).normalized()
-			if i < N - 1 and k < N - 1:
-				ix.append_array(PackedInt32Array([q, q + 1, q + N, q + 1, q + N + 1, q + N]))
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = vs
-	arr[Mesh.ARRAY_NORMAL] = ns
-	arr[Mesh.ARRAY_INDEX] = ix
-	var am := ArrayMesh.new()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	data = load("res://assets/world.res")
+	hm = data.h
+	hour_sun = clampf(_sun_dir().y * 1.3, 0, 1) * (1.0 - .8 * d.cloud / 100.0) * clampf((d.temp + 5.0) / 20.0, .1, 1.3)
+	var img := Image.create_from_data(N, N, false, Image.FORMAT_RF, hm.to_byte_array())
+	var ht := ImageTexture.create_from_image(img)
+	var mask := ImageTexture.create_from_image(data.mask)
+	var fm := data.mask.duplicate() as Image
+	fm.resize(256, 256, Image.INTERPOLATE_BILINEAR)
+	var fb := fm.get_data()
+	_forest.resize(65536)
+	for i in 65536: _forest[i] = fb[i * 3 + 2]
 	var gm := ShaderMaterial.new()
 	gm.shader = preload("res://shaders/ground.gdshader")
 	for t in ["grass", "dirt", "grass_n", "dirt_n"]: gm.set_shader_parameter(t, L.tex(t))
 	gm.set_shader_parameter("conc", L.tex("concrete"))
-	var mi := L.add(self, am, gm)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gm.set_shader_parameter("hmap", ht)
+	gm.set_shader_parameter("mask", mask)
+	var pd: Vector3 = PLACES[int(d.start)].start
+	gm.set_shader_parameter("pad2", Vector2(pd.x, pd.z))
+	# рельеф — куски по 512 м; форму даёт вершинный шейдер, вдали сетка реже
+	var step := [1, 2, 4, 8]
+	var reach := [[0.0, 450.0, 1100.0, 2400.0], [0.0, 700.0, 1500.0, 3000.0], [0.0, 1000.0, 2200.0, 4200.0]][gfx] as Array
+	var ms := []
+	for q: int in step: ms.append(_grid(q))
+	for k in 16:
+		for i in 16:
+			var lo := 1e9
+			var hi := -1e9
+			for v in range(0, 65, 4):
+				for u in range(0, 65, 4):
+					var y := hm[(k * 64 + v) * N + i * 64 + u]
+					lo = minf(lo, y)
+					hi = maxf(hi, y)
+			for q in 4:
+				var mi := L.add(self, ms[q], gm, Vector3((i - 8) * 512.0, 0, (k - 8) * 512.0))
+				mi.custom_aabb = AABB(Vector3(0, lo * CELL - 30, 0), Vector3(512, (hi - lo) * CELL + 40, 512))
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visibility_range_begin = reach[q]
+				if q < 3: mi.visibility_range_end = reach[q + 1]
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var hs := HeightMapShape3D.new()
 	hs.map_width = N
 	hs.map_depth = N
-	var sc := PackedFloat32Array()
-	sc.resize(N * N)
-	for q in N * N: sc[q] = hm[q] / CELL
-	hs.map_data = sc
+	hs.map_data = hm
 	cs.shape = hs
 	cs.scale = Vector3.ONE * CELL
 	body.add_child(cs)
 	add_child(body)
+	# вода
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(8190, 8190)
+	var wm := ShaderMaterial.new()
+	wm.shader = preload("res://shaders/water.gdshader")
+	wm.set_shader_parameter("hmap", ht)
+	wm.set_shader_parameter("rip", L.tex("dirt_n"))
+	var wa := L.add(self, pm, wm, Vector3(0, WATER, 0))
+	wa.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# трава вокруг камеры
 	if gfx == 0: return
 	var st := SurfaceTool.new()
@@ -236,14 +303,44 @@ func _terrain() -> void:
 	grass_mat.shader = preload("res://shaders/grass.gdshader")
 	grass_mat.set_shader_parameter("tex", L.tex("blades"))
 	grass_mat.set_shader_parameter("dirt", L.tex("dirt"))
-	grass_mat.set_shader_parameter("hmap", ImageTexture.create_from_image(img))
+	grass_mat.set_shader_parameter("hmap", ht)
+	grass_mat.set_shader_parameter("mask", mask)
 	grass_mat.set_shader_parameter("area", ar)
+	grass_mat.set_shader_parameter("pad2", Vector2(pd.x, pd.z))
 	var g := MultiMeshInstance3D.new()
 	g.multimesh = mm
 	g.material_override = grass_mat
 	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	g.custom_aabb = AABB(Vector3(-1100, -100, -1100), Vector3(2200, 500, 2200))
+	g.custom_aabb = AABB(Vector3(-4200, -100, -4200), Vector3(8400, 900, 8400))
 	add_child(g)
+
+## Плоская сетка куска с «юбкой» по краю, закрывающей щели между уровнями детализации
+func _grid(st: int) -> ArrayMesh:
+	var n := 64 / st + 3
+	var vs := PackedVector3Array()
+	var ix := PackedInt32Array()
+	for k in n:
+		for i in n:
+			var x := clampi(i - 1, 0, n - 3)
+			var z := clampi(k - 1, 0, n - 3)
+			vs.append(Vector3(x * st * CELL, -6.0 * st if x != i - 1 or z != k - 1 else 0.0, z * st * CELL))
+			if i < n - 1 and k < n - 1:
+				var q := k * n + i
+				ix.append_array([q, q + 1, q + n, q + 1, q + n + 1, q + n])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_INDEX] = ix
+	var ns := PackedVector3Array()
+	ns.resize(vs.size())
+	ns.fill(Vector3.UP)
+	var ts := PackedFloat32Array()
+	for i in vs.size(): ts.append_array([1, 0, 0, 1])
+	arr[Mesh.ARRAY_NORMAL] = ns
+	arr[Mesh.ARRAY_TANGENT] = ts
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return am
 
 func _tree_mesh(pine: bool, lod: bool) -> ArrayMesh:
 	var am := ArrayMesh.new()
@@ -297,58 +394,132 @@ func _tree_mesh(pine: bool, lod: bool) -> ArrayMesh:
 	return am
 
 func _trees() -> void:
-	var fn := FastNoiseLite.new()
-	fn.frequency = .006
-	var chunks := {}
-	var body := StaticBody3D.new()
-	add_child(body)
-	var rid := body.get_rid()
-	var shape := CylinderShape3D.new()
-	shape.radius = .25
-	shape.height = 9
-	set_meta("s", shape)
-	var want: int = [1600, 4200, 7000][gfx]
-	var tries := 0
-	var n := 0
-	while n < want and tries < want * 8:
-		tries += 1
-		var x := randf_range(-900, 900)
-		var z := randf_range(-900, 900)
-		if absf(x) < 95.0 + 25.0 * fn.get_noise_1d(z * 4) and z > -430 and z < 90: continue
-		if fn.get_noise_2d(x, z) < -.12 + smoothstep(300.0, 900.0, Vector2(x, z).length()) * .1: continue
-		n += 1
-		var h := height(x, z)
-		var pine := fn.get_noise_2d(x * .7 + 300, z * .7) + randf_range(-.15, .15) > -.05
-		var s := randf_range(.75, 1.45)
-		var t := Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(s, s * randf_range(.9, 1.15), s)), Vector3(x, h - .15, z))
-		var key := [floori(x / 150), floori(z / 150), pine]
-		if not chunks.has(key): chunks[key] = []
-		chunks[key].append(t)
-		if absf(x) < 420 and absf(z + 130) < 480:
-			PhysicsServer3D.body_add_shape(rid, shape.get_rid(), Transform3D(Basis(), Vector3(x, h + 4.0, z)))
-	var ms := [_tree_mesh(true, false), _tree_mesh(true, true), _tree_mesh(false, false), _tree_mesh(false, true)]
+	_tree_ms = [_tree_mesh(true, false), _tree_mesh(true, true), _tree_mesh(false, false), _tree_mesh(false, true)]
+	_tshape = CylinderShape3D.new()
+	_tshape.radius = .25
+	_tshape.height = 9
+	# дальний лес: простые конусы и шары, вблизи их прячет шейдер
+	var fm := ShaderMaterial.new()
+	fm.shader = preload("res://shaders/far_tree.gdshader")
+	fm.set_shader_parameter("from", _far_from())
+	for pine: bool in [true, false]:
+		var mesh := _far_mesh(pine)
+		for bk in 8:
+			for bi in 8:
+				var buf := PackedFloat32Array()
+				for ck in range(bk * 8, bk * 8 + 8):
+					for ci in range(bi * 8, bi * 8 + 8):
+						for q in _chunk(ck * 64 + ci):
+							var s := data.trees[q + 3]
+							if s > 0.0 != pine: continue
+							var x := data.trees[q]
+							var z := data.trees[q + 1]
+							s = absf(s)
+							buf.append_array([s, 0, 0, x, 0, s, 0, height(x, z) - .15, 0, 0, s, z])
+				if buf.is_empty(): continue
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.mesh = mesh
+				mm.instance_count = buf.size() / 12
+				mm.buffer = buf
+				var mi := MultiMeshInstance3D.new()
+				mi.multimesh = mm
+				mi.material_override = fm
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(mi)
+
+func _far_from() -> float: return [260.0, 380.0, 560.0][gfx]
+
+## Номера чисел, с которых начинаются деревья куска; на слабой графике берём не все
+func _chunk(c: int) -> Array:
+	var a := data.first[c]
+	var b := data.first[c + 1]
+	return range(a * 4, (a + int((b - a) * [.4, .7, 1.0][gfx])) * 4, 4)
+
+func _far_mesh(pine: bool) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := [[12.0, 0.0], [1.4, 2.7]] if pine else [[9.6, 0.0], [7.0, 2.7], [3.4, 1.7]]
+	for j in rings.size() - 1:
+		for i in 5:
+			var v := []
+			for q in [[j, i], [j, i + 1], [j + 1, i], [j + 1, i + 1]]:
+				var a: float = TAU * q[1] / 5.0
+				v.append(Vector3(cos(a) * rings[q[0]][1], rings[q[0]][0], sin(a) * rings[q[0]][1]))
+			for q: int in ([0, 3, 2] if rings[j][1] == 0.0 else [0, 1, 3, 0, 3, 2]):
+				st.set_normal((v[q] * Vector3(1, 0, 1) + Vector3(0, .9 + .25 * v[q].y - 1.2, 0)).normalized())
+				st.set_color(Color(1, 1, .5 + .5 * v[q].y / 11.0, 0.0 if pine else 1.0))
+				st.add_vertex(v[q])
+	return st.commit()
+
+## Подробные деревья есть только у камеры: куски подгружаются по дороге
+func _stream(cam: Vector3, budget: int) -> void:
+	var rng := _far_from() + 130.0
+	var ci := floori(cam.x / 128.0) + 32
+	var ck := floori(cam.z / 128.0) + 32
+	var w := ceili(rng / 128.0)
+	for key in _near.keys():
+		var c := Vector2((key % 64 - 31.5) * 128.0, (key / 64 - 31.5) * 128.0)
+		if c.distance_to(Vector2(cam.x, cam.z)) > rng + 260.0:
+			for n in _near[key]: n.queue_free()
+			_near.erase(key)
+	var todo := []
+	for k in range(maxi(ck - w, 0), mini(ck + w + 1, 64)):
+		for i in range(maxi(ci - w, 0), mini(ci + w + 1, 64)):
+			if _near.has(k * 64 + i): continue
+			var dist := Vector2((i - 31.5) * 128.0 - cam.x, (k - 31.5) * 128.0 - cam.z).length()
+			if dist < rng: todo.append([dist, k * 64 + i])
+	todo.sort()
+	for q in todo.slice(0, budget): _near_chunk(q[1])
+
+func _near_chunk(c: int) -> void:
+	var list := []
+	_near[c] = list
+	var o := Vector3((c % 64 - 31.5) * 128.0, 0, (c / 64 - 31.5) * 128.0)
+	o.y = height(o.x, o.z)
+	var buf := [PackedFloat32Array(), PackedFloat32Array()]
+	for q in _chunk(c):
+		var x := data.trees[q]
+		var z := data.trees[q + 1]
+		var a := data.trees[q + 2]
+		var s := absf(data.trees[q + 3])
+		var sy := s * (.9 + fmod(a * 7.0, 1.0) * .25)
+		(buf[0 if data.trees[q + 3] > 0.0 else 1] as PackedFloat32Array).append_array([cos(a) * s, 0, sin(a) * s, x - o.x, 0, sy, 0, height(x, z) - .15 - o.y, -sin(a) * s, 0, cos(a) * s, z - o.z])
 	var lod_d: float = [70.0, 170.0, 300.0][gfx]
-	for key in chunks:
-		var c := Vector3((key[0] + .5) * 150, 0, (key[1] + .5) * 150)
-		c.y = height(c.x, c.z)
+	for kind in 2:
+		if buf[kind].is_empty(): continue
 		for lod in 2:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = ms[(0 if key[2] else 2) + lod]
-			mm.instance_count = chunks[key].size()
-			for i in mm.instance_count:
-				var t: Transform3D = chunks[key][i]
-				t.origin -= c
-				mm.set_instance_transform(i, t)
+			mm.mesh = _tree_ms[kind * 2 + lod]
+			mm.instance_count = buf[kind].size() / 12
+			mm.buffer = buf[kind]
 			var mi := MultiMeshInstance3D.new()
 			mi.multimesh = mm
-			mi.position = c
+			mi.position = o
 			if lod == 0:
 				mi.visibility_range_end = lod_d
 			else:
 				mi.visibility_range_begin = lod_d
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mi)
+			list.append(mi)
+
+## Стволы становятся твёрдыми только рядом с аппаратом
+func _harden(p: Vector3) -> void:
+	var ci := floori(p.x / 128.0) + 32
+	var ck := floori(p.z / 128.0) + 32
+	for k in range(maxi(ck - 1, 0), mini(ck + 2, 64)):
+		for i in range(maxi(ci - 1, 0), mini(ci + 2, 64)):
+			var c := k * 64 + i
+			if _solid.has(c): continue
+			var body := StaticBody3D.new()
+			_solid[c] = body
+			for q in _chunk(c):
+				var x := data.trees[q]
+				var z := data.trees[q + 1]
+				PhysicsServer3D.body_add_shape(body.get_rid(), _tshape.get_rid(), Transform3D(Basis(), Vector3(x, height(x, z) + 4.0, z)))
+			add_child(body)
 
 # ------------------------------------------------------------------ объекты полигона
 func _static(mesh: Mesh, m: Material, p: Vector3, r := Vector3.ZERO, box := Vector3.ZERO) -> StaticBody3D:
@@ -466,6 +637,219 @@ func _range() -> void:
 	_house(Vector3(22, 0, -58), 12, 0)
 	if gfx > 0: _house(Vector3(-32, 0, -240), -20, 1)
 	_wall(Vector3(-14, 0, -56), 0, 2)
+
+# ------------------------------------------------------------------ дальние места
+## Мелочь не рисуем издалека: у одной цели под сотню деталей
+func _cull(n: Node) -> void:
+	for c in n.get_children():
+		if c is MeshInstance3D and c.mesh:
+			var sz: float = c.mesh.get_aabb().size.length()
+			c.visibility_range_end = clampf(sz * 260.0, 120.0, 1600.0)
+		_cull(c)
+
+func _sheds(c: Vector3, n: int) -> void:
+	for j in n:
+		var ring := []
+		for i in 13:
+			var a := PI * i / 12
+			var r := PackedVector3Array()
+			for q in [[11.0, -15.0], [11.0, 15.0], [11.3, 15.0], [11.3, -15.0]]: r.append(Vector3(cos(a) * q[0], sin(a) * q[0] * .8, q[1]))
+			ring.append(r)
+		var p := c + Vector3(0, 0, j * 42)
+		var b := _static(L.loft(ring, true), L.mat("metal", Color(.5, .55, .56), .55, .5, .35), p, Vector3(0, 90, 0), Vector3(20, 14, 30))
+		L.add(b, L.box(21, 8.6, .3), L.mat("metal", Color(.3, .34, .38), .6, .4, .5), Vector3(0, 4.2, -14.6))
+
+func _batch(mesh: Mesh, list: Array, far: float) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = list.size()
+	for i in list.size(): mm.set_instance_transform(i, list[i])
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.visibility_range_end = far
+	add_child(mi)
+
+func _home_mesh(w: float, h: float, l: float, wall: Color, roof: Color) -> ArrayMesh:
+	var am := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.append_from(L.box(w, h, l), 0, Transform3D(Basis(), Vector3(0, h * .5, 0)))
+	st.commit(am)
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var t := w * .42
+	for x: float in [-1, 1]:
+		var a := Vector3(x * (w * .5 + .4), h - .25, -l * .5 - .4)
+		var b := Vector3(0, h + t, -l * .5 - .4)
+		var z := Vector3(0, 0, l + .8)
+		for v: Vector3 in ([a, b, b + z, a, b + z, a + z] if x > 0 else [a, b + z, b, a, a + z, b + z]): st.add_vertex(v)
+	for z: float in [-1, 1]:
+		var q := [Vector3(-w * .5, h, z * l * .5), Vector3(w * .5, h, z * l * .5), Vector3(0, h + t - .2, z * l * .5)]
+		for v: Vector3 in (q if z < 0 else [q[1], q[0], q[2]]): st.add_vertex(v)
+	st.generate_normals()
+	st.commit(am)
+	st = SurfaceTool.new()
+	for f in int(h / 2.8):
+		for x in int(l / 3.0):
+			for s: float in [-1, 1]:
+				st.append_from(L.box(.06, 1.3, 1.1), 0, Transform3D(Basis(), Vector3(s * (w * .5 + .01), 1.7 + f * 2.8, -l * .5 + 1.8 + x * 3.0)))
+	for s: float in [-1, 1]:
+		st.append_from(L.box(1.0, 2.1, .06), 0, Transform3D(Basis(), Vector3(w * .2 * s, 1.05, s * (l * .5 + .01))))
+	st.commit(am)
+	am.surface_set_material(0, L.mat("brick", wall, .95, 0, .35))
+	var rm := L.mat("metal", roof, .7, .2, .5).duplicate() as StandardMaterial3D
+	rm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	am.surface_set_material(1, rm)
+	am.surface_set_material(2, L.mat("", Color(.05, .07, .09), .1, .4, 1))
+	return am
+
+func _jet_target(p: Vector3, ry: float) -> void:
+	var t := _target("truck", "Самолёт-мишень", p, ry, Vector3(3, 2.2, 11), Vector3(0, 1.9, 0), 7000)
+	t.dp_kill = 60
+	t.armor = 1
+	var g := L.mat("metal", Color(.52, .55, .58), .5, .4, .6)
+	var ring := []
+	for q in [[-6.0, .1, 1.7], [-4.6, .6, 1.8], [-1.5, .95, 2.0], [2.5, .95, 2.0], [5.6, .5, 2.2]]:
+		var r := PackedVector3Array()
+		for i in 12: r.append(Vector3(cos(TAU * i / 12) * q[1], q[2] + sin(TAU * i / 12) * q[1], q[0]))
+		ring.append(r)
+	L.add(t, L.loft(ring, true), g)
+	L.add(t, L.bevel(10.5, .18, 2.3, .06), g, Vector3(0, 1.7, .6))
+	L.add(t, L.bevel(4.4, .12, 1.3, .04), g, Vector3(0, 2.3, 4.9))
+	L.add(t, L.bevel(.14, 2.4, 1.6, .04), g, Vector3(0, 3.5, 4.8))
+	L.add(t, L.bevel(.9, .6, 2.2, .2), L.mat("", Color(.03, .05, .07), .05, .6, 1), Vector3(0, 2.85, -2.2))
+	for q in [Vector3(0, .35, -3.8), Vector3(-1.5, .35, 1), Vector3(1.5, .35, 1)]: _wheel(t, q, .35, .22)
+
+func _places() -> void:
+	var conc := L.mat("concrete", Color(.95, .95, .93), .9, 0, .35)
+	var steel := L.mat("metal", Color(.45, .47, .5), .5, .7, .6)
+	var white := L.mat("metal", Color(.86, .87, .88), .5, .2, .5)
+	var glass := L.mat("", Color(.05, .08, .1), .05, .6, 1)
+	# аэродром
+	_sheds(AIR + Vector3(95, 0, -60), 3)
+	var tw := _static(L.bevel(6, 15, 6, .2), conc, AIR + Vector3(84, 7.5, 130))
+	L.add(tw, L.bevel(8.4, 2.6, 8.4, .1), glass, Vector3(0, 8.9, 0))
+	L.add(tw, L.bevel(9.4, .4, 9.4, .1), white, Vector3(0, 10.4, 0))
+	for i in 4:
+		_jet_target(AIR + Vector3(56, 0, -150 + i * 26), 80)
+		_static(L.cyl(4, 4, 6, 24), white, AIR + Vector3(120, 3, -130 - i * 11), Vector3.ZERO, Vector3(7, 6, 7))
+	_truck(AIR + Vector3(66, 0, 60), 10)
+	_truck(AIR + Vector3(66, 0, 75), -5)
+	var lamps := []
+	for i in 27:
+		for x: float in [-23, 23]:
+			var p := AIR + Vector3(x, 0, -RUN_HALF + i * 50)
+			p.y = height(p.x, p.z) + .25
+			lamps.append(Transform3D(Basis(), p))
+	var lb := L.box(.35, .5, .35)
+	lb.material = L.glow(Color(1, .8, .45), 3.0)
+	_batch(lb, lamps, 2500)
+	# учебный городок: пустые дома и цели между ними
+	var town: Vector3 = PLACES[2].p
+	var kinds := [[9.0, 3.2, 12.0, Color(1, .95, .9), Color(.42, .16, .11)], [11.0, 6.0, 15.0, Color(.85, .8, .7), Color(.24, .27, .3)], [13.0, 11.5, 30.0, Color(.9, .9, .88), Color(.3, .3, .32)]]
+	var lists := [[], [], []]
+	for k in 7:
+		for i in 7:
+			var p := town + Vector3((i - 3) * 62 + 31 * (1 if i > 2 else -1) * .5, 0, (k - 3) * 52 + 12)
+			var r := Vector2(p.x - town.x, p.z - town.z).length()
+			if r > 215.0 or minf(absf(p.x - town.x), absf(p.z - town.z)) < 14.0: continue
+			if absf(absf(p.x - town.x) - 210.0) < 16.0 or absf(absf(p.z - town.z) - 180.0) < 17.0: continue
+			var kd := 2 if r < 75.0 else (1 if (i + k) % 2 else 0)
+			p.y = height(p.x, p.z) - .2
+			var ry := PI * .5 * ((i * 3 + k) % 2) + sin(i * 9.0 + k) * .06
+			lists[kd].append(Transform3D(Basis(Vector3.UP, ry), p))
+			var b := StaticBody3D.new()
+			add_child(b)
+			b.transform = lists[kd][-1]
+			var c := CollisionShape3D.new()
+			var s := BoxShape3D.new()
+			s.size = Vector3(kinds[kd][0], kinds[kd][1] + kinds[kd][0] * .25, kinds[kd][2])
+			c.shape = s
+			c.position.y = s.size.y * .5
+			b.add_child(c)
+	for i in 3: _batch(_home_mesh.callv(kinds[i]), lists[i], 3000)
+	var wt := _static(L.cyl(4.5, 4.5, 6, 20), white, town + Vector3(-110, 23, 60), Vector3.ZERO, Vector3(8, 6, 8))
+	L.add(wt, L.cyl(.3, 4.7, 2, 20), steel, Vector3(0, 4, 0))
+	for i in 4: L.add(wt, L.cyl(.22, .22, 21, 8), steel, Vector3(3 if i % 2 else -3, -13, 3 if i > 1 else -3))
+	for q in [[6, -60, 0], [-6, 90, 180], [90, 4, 90]]: _truck(town + Vector3(q[0], 0, q[1]), q[2])
+	_tank(town + Vector3(-5, 0, 10), 200)
+	_tank(town + Vector3(150, 0, -5), 95)
+	# дальний рубеж
+	var far: Vector3 = PLACES[3].p
+	for i in 5: _truck(far + Vector3(-70 + i * 28, 0, 14 - i * 4), 98)
+	for i in 4: _tank(far + Vector3(-95 + i * 48, 0, -90 - (i % 2) * 30), 170 + i * 12)
+	_radar(far + Vector3(60, 0, -170))
+	for q in [[-130, -20, 40], [120, -60, -35], [0, -190, 0]]:
+		var b := _static(L.bevel(9, 2.6, 7, .5), conc, far + Vector3(q[0], 1.0, q[1]), Vector3(0, q[2], 0))
+		L.add(b, L.bevel(10, .5, 8, .2), conc, Vector3(0, 1.45, 0))
+		L.add(b, L.box(5.5, .45, .3), L.mat("", Color(.04, .04, .045), .8, 0, 1), Vector3(0, .35, 3.42))
+	for i in 9: _barrel(far + Vector3(20 + (i % 3) * .75, 0, 60 + (i / 3) * .75), i)
+	# озеро: плавучая площадка и причал
+	var rf := _static(L.bevel(16, 1.2, 16, .15), conc, Vector3(0, 0, 0))
+	rf.position = LAKE + Vector3(-60, WATER + .3, 20)
+	for x: float in [-7.4, 7.4]:
+		for z: float in [-7.4, 7.4]: L.add(rf, L.cyl(.12, .12, 1.6, 8), L.glow(Color(1, .5, .1), 2), Vector3(x, 1.2, z))
+	# мост: настил между берегами
+	var a := Vector3(385, 0, 1990)
+	var e := Vector3(315, 0, 2215)
+	a.y = height(a.x, a.z) + .3
+	e.y = height(e.x, e.z) + .3
+	var br := StaticBody3D.new()
+	add_child(br)
+	var ln := a.distance_to(e)
+	br.look_at_from_position((a + e) * .5, e)
+	L.add(br, L.box(8, .7, ln), conc, Vector3(0, -.35, 0))
+	for x: float in [-1, 1]:
+		L.add(br, L.box(.18, .18, ln), steel, Vector3(x * 3.8, 1.1, 0))
+		for i in 18: L.add(br, L.box(.14, 1.1, .14), steel, Vector3(x * 3.8, .55, (i - 8.5) * ln / 18))
+	for i in 4:
+		var pz := (i - 1.5) * ln * .2
+		_pole_col(br, Vector3(6, 14, 2), Vector3(0, -7.6, pz))
+		L.add(br, L.box(6, 14, 2), conc, Vector3(0, -7.6, pz))
+	_pole_col(br, Vector3(8, .7, ln), Vector3(0, -.35, 0))
+	# ветряки
+	for i in 6:
+		var p := Vector3(2810 + i * 95, 0, -640 + (i % 3) * 170 + i * 20)
+		p.y = height(p.x, p.z)
+		var b := StaticBody3D.new()
+		add_child(b)
+		b.position = p
+		L.add(b, L.cyl(1.1, 2.0, 70, 18), white, Vector3(0, 35, 0))
+		_pole_col(b, Vector3(2.6, 70, 2.6), Vector3(0, 35, 0))
+		b.rotation.y = atan2(wind0.x, wind0.z) + PI if wind0.length() > .1 else 0.0
+		L.add(b, L.bevel(2.8, 2.8, 8, .5), white, Vector3(0, 71, -.5))
+		var ro := Node3D.new()
+		b.add_child(ro)
+		ro.position = Vector3(0, 71, 4.2)
+		L.add(ro, L.cyl(1.0, 1.3, 1.6, 16), white, Vector3.ZERO, Vector3(90, 0, 0))
+		for k in 3:
+			var ar := Node3D.new()
+			ro.add_child(ar)
+			ar.rotation.z = TAU * k / 3 + i
+			L.add(ar, L.bevel(1.5, 30, .3, .1), white, Vector3(0, 16, 0), Vector3(0, 12, 0))
+		_rotors.append([ro, clampf(wind0.length() * .18, 0.0, 1.7)])
+	# радиомачта
+	var mp := Vector3(-3000, 0, -250)
+	mp.y = height(mp.x, mp.z)
+	var mb := StaticBody3D.new()
+	add_child(mb)
+	mb.position = mp
+	_pole_col(mb, Vector3(2, 90, 2), Vector3(0, 45, 0))
+	var red := L.mat("metal", Color(.75, .12, .08), .6, .2, .5)
+	for i in 9:
+		for x: float in [-.8, .8]:
+			for z: float in [-.8, .8]: L.add(mb, L.box(.16, 10, .16), red if i % 2 else white, Vector3(x, 5 + i * 10, z))
+		for k in 4:
+			for z: float in [-.8, .8]: L.add(mb, L.box(2.9, .08, .08), red if i % 2 else white, Vector3(0, 1.25 + i * 10 + k * 2.5, z), Vector3(0, 0, 56 if k % 2 else -56))
+	L.add(mb, L.cyl(.25, .25, .6, 10), L.glow(Color(1, .05, .02), 6), Vector3(0, 90.4, 0))
+
+func _pole_col(b: StaticBody3D, sz: Vector3, p: Vector3) -> void:
+	var c := CollisionShape3D.new()
+	var s := BoxShape3D.new()
+	s.size = sz
+	c.shape = s
+	c.position = p
+	b.add_child(c)
 
 func _wheel(t: Node3D, p: Vector3, r: float, w: float) -> void:
 	L.add(t, L.cyl(r, r, w, 18), L.mat("", Color(.03, .03, .032), .9, 0, 1), p, Vector3(0, 0, 90))
@@ -795,6 +1179,7 @@ func play(n: String, p: Vector3, vol: float, pitch: float, unit := 30.0) -> void
 
 func _physics_process(dt: float) -> void:
 	time += dt
+	_harden(focus)
 	var i := 0
 	while i < _arrive.size():
 		if _arrive[i][0] <= time:
@@ -824,6 +1209,8 @@ func _physics_process(dt: float) -> void:
 
 func _process(_dt: float) -> void:
 	var cam := get_viewport().get_camera_3d()
+	if cam: _stream(cam.global_position, 200 if _near.is_empty() else 2)
+	for q in _rotors: q[0].rotate_object_local(Vector3.BACK, q[1] * _dt)
 	if cam and grass_mat: grass_mat.set_shader_parameter("center", cam.global_position)
 	if sock:
 		var w := wind_at(sock.position, time)

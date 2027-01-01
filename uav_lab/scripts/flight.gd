@@ -40,6 +40,11 @@ var _bombs: Array = []
 var _spect := Vector3.ZERO
 var _debris: Array = []
 var _ramp: Node3D
+var org := Vector3.ZERO     # место старта
+var _warned := false
+var _los_t := 0
+var _shade := 0.0
+var _shade_now := 0.0
 var demo: Node3D          # показ или репетиция в карьере
 
 func begin(design: Dictionary, job := {}, show := false, prize := 0) -> void:
@@ -55,13 +60,17 @@ func begin(design: Dictionary, job := {}, show := false, prize := 0) -> void:
 	dr.add_child(model)
 	model.build(d, s)
 	ammo = s.whn
-	var y: float = world.height(0, 0)
+	org = World.PLACES[int(d.start)].start
+	org.y = world.height(org.x, org.z)
+	var y: float = org.y
+	world.focus = org
 	if s.plane:
-		var pos := Vector3(0, y + 2.6 + d.span * .1, 4)
+		var pos := Vector3(org.x, y + 2.6 + d.span * .1, org.z + 4)
 		dr.start(pos)
 		dr.rotate_x(deg_to_rad(10))
 		_ramp = Node3D.new()
 		add_child(_ramp)
+		_ramp.position = Vector3(org.x, 0, org.z)
 		var st := L.mat("metal", Color(.5, .5, .48), .5, .7, 1.5)
 		for x: float in [-1, 1]:
 			L.add(_ramp, L.bevel(.09, .12, 5.5, .02), st, Vector3(x * .22, pos.y - s.body * .5 - .1, 4), Vector3(10, 0, 0))
@@ -73,14 +82,17 @@ func begin(design: Dictionary, job := {}, show := false, prize := 0) -> void:
 		var r: float = pow(d.wh_m / (1750.0 * PI * 3.4), 1.0 / 3.0) if ammo > 0 else 0.0
 		var gh: float = s.leg
 		# груз не должен проваливаться в площадку
-		dr.start(Vector3(0, y + maxf(gh, r * 2.6) + .03, 0))
+		dr.start(Vector3(org.x, y + maxf(gh, r * 2.6) + .03, org.z))
 	dr.freeze = true
 	dr.crashed.connect(_on_crash)
+	dr.drowned.connect(func():
+		hud.add_log("Аппарат в воде, электроника залита")
+		_finish("Утонул"))
 	dr.prop_broken.connect(_on_prop)
 	dr.wing_broken.connect(_on_wing)
 	dr.motor_burnt.connect(func(_i): hud.add_log("Мотор сгорел!"); world.fx.burn(dr, Vector3.ZERO, .15, 20))
 	cam = Camera3D.new()
-	cam.far = 2600
+	cam.far = 9000
 	cam.near = .03
 	add_child(cam)
 	cam.current = true
@@ -117,13 +129,19 @@ func begin(design: Dictionary, job := {}, show := false, prize := 0) -> void:
 	_snd.wind.stream = L.snd("wind", true)
 	_look = dr.global_position
 	# прогрев шейдеров взрыва под землёй, чтобы первый подрыв не дёргал
-	world.explode(Vector3(0, y - 40, -20), 2, .2, Vector3.DOWN, 0, true)
+	_warm.call_deferred()
 	if ammo == 0: hud.add_log("Аппарат без боевой части")
 	hud.add_log("Нажми СТАРТ" + (": взлёт с катапульты" if s.plane else ", затем левый стик вверх"))
 	if not job.is_empty():
 		demo = Demo.new()
 		add_child(demo)
 		demo.setup(self, job, show, prize)
+
+## В первом кадре движок ещё не знает, где стоят новые источники частиц, и рисует их в начале координат — ждём кадр
+func _warm() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(world): world.explode(org + Vector3(0, -40, -20), 2, .2, Vector3.DOWN, 0, true)
 
 func _press(id: String) -> void:
 	match id:
@@ -209,7 +227,13 @@ func _physics_process(dt: float) -> void:
 		if live and d.deliv == 0:
 			if d.fuse == 1 and dr.agl < d.fuse_h and dr.linear_velocity.y < -.5: _detonate(dr.global_position)
 			elif d.fuse == 2 and dr.t > d.fuse_t: _detonate(dr.global_position)
-		if Vector2(dr.global_position.x, dr.global_position.z).length() > 1000: _finish("Связь потеряна: край полигона")
+		world.focus = dr.global_position
+		var side := maxf(absf(dr.global_position.x), absf(dr.global_position.z))
+		if side > World.EDGE - 350.0 and not _warned:
+			_warned = true
+			hud.add_log("Скоро край полигона, разворачивайся")
+		elif side < World.EDGE - 500.0: _warned = false
+		if side > World.EDGE: _finish("Связь потеряна: край полигона")
 	for b in _bombs.duplicate(): _bomb(b, dt)
 	if _end_t >= 0.0:
 		_end_t += dt / Engine.time_scale
@@ -217,9 +241,20 @@ func _physics_process(dt: float) -> void:
 
 func _link() -> float:
 	var r: float = dr.global_position.distance_to(dr.home)
-	var rng: float = 260.0 * sqrt(d.vtx / 100.0)
+	var rng: float = 700.0 * sqrt(d.vtx / 100.0)
+	# холм между антенной и аппаратом глушит сигнал
+	_los_t -= 1
+	if _los_t <= 0:
+		_los_t = 12
+		var a: Vector3 = dr.home + Vector3(0, 5, 0)
+		var deep := 0.0
+		for i in 24:
+			var p := a.lerp(dr.global_position, (i + 1) / 26.0)
+			deep = maxf(deep, world.height(p.x, p.z) - p.y)
+		_shade = clampf(deep / 40.0, 0, 1) * .75
+	_shade_now = move_toward(_shade_now, _shade, .01)
 	var low := clampf(1.0 - (dr.agl + .5) / 3.0, 0, 1) * smoothstep(60.0, 400.0, r) * .35
-	return clampf(1.15 - pow(r / rng, 1.5) - low, 0, 1)
+	return clampf(1.15 - pow(r / rng, 1.5) - low - _shade_now, 0, 1)
 
 # ---------------------------------------------------------------- боевая часть
 func _on_crash(dv: float) -> void:
@@ -332,7 +367,7 @@ func _bomb(b: Dictionary, dt: float) -> void:
 	b.t += dt
 	var v: Vector3 = r.linear_velocity - world.wind_at(r.global_position, world.time)
 	# сопротивление и стабилизация хвостом
-	r.apply_central_force(-v * v.length() * .5 * s.rho * .35 * PI * b.r * b.r)
+	r.apply_central_force(-v * v.length() * .5 * s.rho * exp(-maxf(r.global_position.y - org.y, 0.0) / 8400.0) * (.22 + .5 * smoothstep(240.0, 330.0, v.length())) * PI * b.r * b.r)
 	if v.length() > 1.0:
 		var ax := (-r.global_basis.z).cross(v.normalized())
 		r.angular_velocity = r.angular_velocity.lerp(ax * clampf(v.length() * .35, 0, 8), minf(dt * 5.0, 1))
@@ -409,7 +444,7 @@ func _process(dt: float) -> void:
 				_look = p + Vector3(0, sz * .25, 0)
 				if cam.global_position.distance_to(_look) > .05: cam.look_at(_look)
 			2:
-				var o := Vector3(4.5, world.height(4.5, 9) + 1.75, 9)
+				var o := Vector3(org.x + 4.5, world.height(org.x + 4.5, org.z + 9) + 1.75, org.z + 9)
 				cam.global_position = o
 				if o.distance_to(p) > .1: cam.look_at(p)
 				cam.fov = clampf(rad_to_deg(atan(sz * 7.0 / maxf(o.distance_to(p), 1))) * 2, 7, 68)

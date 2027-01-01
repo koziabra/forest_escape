@@ -34,6 +34,7 @@ func _layout() -> void:
 		btn["go"] = [Rect2(w * .5 - 110, h - 130, 220, 72), "СТАРТ"]
 	elif fl.ammo > 0 and not fl.over:
 		btn["fire"] = [Rect2(w - 330, h - 118, 104, 84), "СБРОС" if fl.d.deliv == 1 else "ПОДРЫВ"]
+	btn["map"] = [_map_rect(), ""]
 	if dr.s.cls == "vtol" and dr.flying and not fl.over:
 		btn["vtol"] = [Rect2(260, h - 118, 120, 84), "САМОЛЁТ" if dr.trans == 0 else "КОПТЕР"]
 	if fl.demo and fl.demo.show:
@@ -53,6 +54,7 @@ func _input(e: InputEvent) -> void:
 			for k in btn:
 				if (btn[k][0] as Rect2).grow(6).has_point(p):
 					hold[k] = e.index
+					if k == "map": big = not big
 					pressed.emit(k)
 					return
 			for s in sticks:
@@ -103,6 +105,7 @@ func _draw() -> void:
 		draw_arc(v, 30, 0, TAU, 32, Color(1, 1, 1, .8), 1.5, true)
 		_txt(c + Vector2(-RS, RS + 22), "газ / поворот" if s == "L" else ("вперёд / вбок" if not dr.s.plane else "тангаж / крен"), 14, Color(1, 1, 1, .7), HORIZONTAL_ALIGNMENT_CENTER, RS * 2)
 	for k in btn:
+		if k == "map": continue
 		var r: Rect2 = btn[k][0]
 		var hot: bool = k in ["fire", "go"]
 		draw_rect(r, (Color(.72, .17, .08, .82) if hot else Color(.03, .04, .05, .5)) if not hold.has(k) else Color(1, 1, 1, .4))
@@ -179,6 +182,49 @@ func _draw() -> void:
 	if fl.ammo > 0:
 		_txt(Vector2(cx.x - 200, h - 20), ("БЧ взведена" if fl.live else "Предохранитель: ещё %d м" % maxf(fl.d.safe - dr.global_position.distance_to(dr.home), 0)) + ("   таймер %d с" % maxf(fl.d.fuse_t - dr.t, 0) if fl.d.fuse == 2 and fl.d.deliv == 0 and dr.flying else ""), 16, HOT if fl.live else INK, HORIZONTAL_ALIGNMENT_CENTER, 400)
 	_logs(w)
+	_draw_map()
+
+var big := false
+var _map: ImageTexture
+
+func _map_rect() -> Rect2:
+	if big:
+		var a := minf(size.y - 90.0, 620.0)
+		return Rect2((size.x - a) * .5, 70, a, a)
+	return Rect2(18, 272, 128, 128)
+
+## Карта: маленькая показывает 2,2 км вокруг аппарата, по касанию открывается весь полигон
+func _draw_map() -> void:
+	if fl.world.data == null: return
+	if _map == null: _map = ImageTexture.create_from_image(fl.world.data.map)
+	var r := _map_rect()
+	var p := Vector2(dr.global_position.x, dr.global_position.z)
+	var full := 8200.0
+	var view := full if big else 2200.0
+	var c := Vector2.ZERO if big else p.clampf(-(full - view) * .5, (full - view) * .5)
+	var k := r.size.x / view
+	draw_rect(r.grow(2), Color(0, 0, 0, .6))
+	draw_texture_rect_region(_map, r, Rect2((c - Vector2.ONE * view * .5 + Vector2.ONE * full * .5) / full * 512.0, Vector2.ONE * view / full * 512.0), Color(1, 1, 1, .95 if big else .85))
+	var to := func(q: Vector2) -> Vector2: return r.get_center() + (q - c) * k
+	for t in fl.world.targets:
+		if not is_instance_valid(t) or t.title == "" or t.down: continue
+		var q: Vector2 = to.call(Vector2(t.global_position.x, t.global_position.z))
+		if r.has_point(q): draw_circle(q, 2.5 if big else 2.0, HOT)
+	if fl.demo and fl.demo.show == false or fl.demo == null:
+		for q in fl.World.PLACES:
+			var m: Vector2 = to.call(Vector2(q.p.x, q.p.z))
+			if not r.has_point(m): continue
+			if big:
+				draw_arc(m, 7, 0, TAU, 20, INK, 2, true)
+				_txt(m + Vector2(-90, -12), q.n, 15, INK, HORIZONTAL_ALIGNMENT_CENTER, 180)
+				_txt(m + Vector2(-90, 24), "%.1f км" % (p.distance_to(Vector2(q.p.x, q.p.z)) / 1000.0), 12, INK, HORIZONTAL_ALIGNMENT_CENTER, 180)
+	var hm: Vector2 = to.call(Vector2(dr.home.x, dr.home.z))
+	if r.has_point(hm): draw_rect(Rect2(hm - Vector2(4, 4), Vector2(8, 8)), Color(.3, 1, .5), false, 2)
+	var f := dr.global_basis.z * -1.0
+	var a := Vector2(f.x, f.z).normalized() if Vector2(f.x, f.z).length() > .05 else Vector2.UP
+	var me: Vector2 = to.call(p).clamp(r.position, r.end)
+	draw_colored_polygon(PackedVector2Array([me + a * 10, me - a * 6 + a.orthogonal() * 6, me - a * 6 - a.orthogonal() * 6]), Color(1, 1, 1))
+	if not big: _txt(Vector2(r.position.x + 4, r.end.y - 6), "карта", 12, Color(1, 1, 1, .75))
 
 func _logs(w: float) -> void:
 	var y := 100.0
