@@ -3,12 +3,14 @@ extends Node3D
 
 signal exit_to_hangar
 signal restart
+signal dropped(pos: Vector3)
 
 const Design := preload("res://scripts/design.gd")
 const Drone := preload("res://scripts/drone.gd")
 const Model := preload("res://scripts/model.gd")
 const World := preload("res://scripts/world.gd")
 const Hud := preload("res://scripts/hud.gd")
+const Demo := preload("res://scripts/demo.gd")
 const L := preload("res://scripts/lib.gd")
 
 var d: Dictionary
@@ -38,8 +40,9 @@ var _bombs: Array = []
 var _spect := Vector3.ZERO
 var _debris: Array = []
 var _ramp: Node3D
+var demo: Node3D          # показ или репетиция в карьере
 
-func begin(design: Dictionary) -> void:
+func begin(design: Dictionary, job := {}, show := false, prize := 0) -> void:
 	d = design
 	s = Design.compute(d)
 	world = World.new()
@@ -68,7 +71,7 @@ func begin(design: Dictionary) -> void:
 				L.add(_ramp, L.cyl(.035, .035, hh, 8), st, Vector3(x * .5, y + hh * .5, z), Vector3(0, 0, x * 7))
 	else:
 		var r: float = pow(d.wh_m / (1750.0 * PI * 3.4), 1.0 / 3.0) if ammo > 0 else 0.0
-		var gh: float = s.body * .76 if d.gear == 1 else s.body * .4
+		var gh: float = s.leg
 		# груз не должен проваливаться в площадку
 		dr.start(Vector3(0, y + maxf(gh, r * 2.6) + .03, 0))
 	dr.freeze = true
@@ -117,11 +120,16 @@ func begin(design: Dictionary) -> void:
 	world.explode(Vector3(0, y - 40, -20), 2, .2, Vector3.DOWN, 0, true)
 	if ammo == 0: hud.add_log("Аппарат без боевой части")
 	hud.add_log("Нажми СТАРТ" + (": взлёт с катапульты" if s.plane else ", затем левый стик вверх"))
+	if not job.is_empty():
+		demo = Demo.new()
+		add_child(demo)
+		demo.setup(self, job, show, prize)
 
 func _press(id: String) -> void:
 	match id:
 		"menu", "menu2": exit_to_hangar.emit()
 		"again", "again2": restart.emit()
+		"quit": over = true
 		"cam": cam_mode = (cam_mode + 1) % 4; _orbit = 0
 		"mode":
 			dr.mode = (dr.mode + 1) % 3
@@ -133,6 +141,7 @@ func _press(id: String) -> void:
 			dr._ivel = Vector3.ZERO
 			dr._iv = 0
 		"slow": slow = not slow; Engine.time_scale = .2 if slow else 1.0
+		"vtol": dr.toggle_vtol(); hud.add_log(["Режим коптера: торможу и зависаю", "Разгон: скоро полечу на крыле", ""][dr.trans])
 		"go":
 			if dr.flying or dr.t > 0.0: return
 			dr.launch()
@@ -148,7 +157,9 @@ func _press(id: String) -> void:
 				else: hud.add_log("Предохранитель ещё включён")
 
 func _notification(w: int) -> void:
-	if w == NOTIFICATION_WM_GO_BACK_REQUEST: exit_to_hangar.emit()
+	if w == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if demo == null or not demo.show: exit_to_hangar.emit()
+		elif hud.visible: over = true
 	if w == NOTIFICATION_PREDELETE: Engine.time_scale = 1.0
 
 func _keys() -> Array:
@@ -163,14 +174,15 @@ func _keys() -> Array:
 	return [l, r]
 
 func _unhandled_key_input(e: InputEvent) -> void:
-	if not e.pressed or e.is_echo(): return
+	if not e.pressed or e.is_echo() or not hud.visible: return
 	match e.physical_keycode:
 		KEY_SPACE: _press("go" if not dr.flying else "fire")
 		KEY_C: _press("cam")
 		KEY_M: _press("mode")
 		KEY_T: _press("slow")
-		KEY_R: _press("again")
-		KEY_ESCAPE: _press("menu")
+		KEY_R: if demo == null or not demo.show: _press("again")
+		KEY_V: if s.cls == "vtol": _press("vtol")
+		KEY_ESCAPE: _press("menu" if demo == null or not demo.show else "quit")
 
 func _physics_process(dt: float) -> void:
 	if dr == null: return
@@ -304,6 +316,7 @@ func _drop() -> void:
 	b.size = Vector3(rad * 2, rad * 2, rad * 5)
 	c.shape = b
 	r.add_child(c)
+	r.add_collision_exception_with(dr)      # не цепляет сам аппарат
 	add_child(r)
 	r.global_transform = Transform3D(m.global_basis.orthonormalized(), m.global_position - dr.global_basis.y * rad * .5)
 	m.reparent(r)
@@ -333,7 +346,9 @@ func _bomb(b: Dictionary, dt: float) -> void:
 		1: go = hh < d.fuse_h and b.t > .4 and r.linear_velocity.y < 0
 		2: go = b.t > d.fuse_t
 		3: go = r.get_contact_count() > 0 and hud.hold.has("fire")
+	if d.wh == 1: go = r.get_contact_count() > 0 and b.t > .1      # учебный груз: важно только место касания
 	if hh < -3: go = true
+	if go: dropped.emit(r.global_position)
 	if go and safe:
 		_bombs.erase(b)
 		var p := r.global_position
@@ -341,10 +356,10 @@ func _bomb(b: Dictionary, dt: float) -> void:
 		r.queue_free()
 		var res: Dictionary = world.explode(p, int(d.wh), d.wh_m * d.wh_pow / 100.0, dir, int(d.wh_fr))
 		var dist: float = p.distance_to(dr.global_position)
-		if dr.flying:
+		if dr.flying and d.wh != 1:
 			var kpa: float = World.pressure(res.kg, dist)
 			if kpa > 4.0: dr.blast((dr.global_position - p).normalized() * kpa * 40.0 * s.body * s.body * 4.0)
-		hud.add_log("Подрыв в %d м от старта" % p.distance_to(dr.home))
+		hud.add_log(("Груз упал в %d м от старта" if d.wh == 1 else "Подрыв в %d м от старта") % p.distance_to(dr.home))
 	elif go:
 		_bombs.erase(b)
 		hud.add_log("Не взорвался: предохранитель (ближе %d м)" % d.safe)
@@ -364,13 +379,14 @@ func _process(dt: float) -> void:
 	if dr == null: return
 	var rdt := dt / Engine.time_scale
 	model.animate(dt, dr.w if s.prop else dr.thrust_ratio(), dr.alive, dr.ail, dr.ele, dr.rud, dr.t)
-	if s.lay == "tri": model.mounts[1].rotation.z = -dr._tri
+	if s.servo >= 0: model.mounts[s.servo].rotation.z = -dr._tri
 	if boom.is_empty(): _audio()
 	_shake = maxf(_shake - rdt * 1.6, 0)
 	var tr := dr.get_global_transform_interpolated() if dr.is_physics_interpolated() else dr.global_transform
 	var p := tr.origin
 	var sz: float = maxf(s.extent.length(), .25)
-	video.visible = cam_mode == 0 and boom.is_empty()
+	video.visible = cam_mode == 0 and boom.is_empty() and (demo == null or demo.phase in ["fly", "over"])
+	if demo and demo.camera(cam): return
 	cam.fov = 68
 	if not boom.is_empty():
 		cam.global_position = cam.global_position.lerp(_spect, minf(rdt * 6, 1)) if cam.global_position.distance_to(_spect) < 25 else _spect
@@ -411,7 +427,7 @@ func _audio() -> void:
 	var om := 0.0
 	var n := 0
 	for i in dr.w.size():
-		if dr.alive[i]:
+		if dr.alive[i] and (s.cls != "vtol" or dr.w[i] > 60.0):
 			om += dr.w[i]
 			n += 1
 	om /= maxi(n, 1)

@@ -3,6 +3,7 @@ extends Node3D
 
 const L := preload("res://scripts/lib.gd")
 const P := preload("res://scripts/parts.gd")
+const C := preload("res://scripts/custom.gd")
 const DISC := preload("res://shaders/disc.gdshader")
 
 var rotors: Array[Node3D] = []      # вращающаяся часть
@@ -27,7 +28,8 @@ func build(design: Dictionary, stats: Dictionary) -> void:
 	s = stats
 	paint = _paint(P.COLORS[int(d.c1)])
 	accent = _paint(P.COLORS[int(d.c2)])
-	if s.plane: _plane()
+	if s.lay == "custom": _custom()
+	elif s.plane: _plane()
 	else: _copter()
 	_motors()
 
@@ -240,9 +242,9 @@ func _motors() -> void:
 		add_child(h)
 		h.position = s.mpos[i]
 		mounts.append(h)
-		var rear: bool = s.plane and int(d.eng_pos) in [1, 3]
-		if s.plane: # винт смотрит вперёд или, у заднего мотора, назад (сопло турбины всегда назад)
-			h.rotation_degrees.x = 90.0 if rear and d.eng != 3 else -90.0
+		var fwd: bool = s.mk[i] > 0
+		if fwd: # винт смотрит вперёд или, у заднего мотора, назад (сопло турбины всегда назад)
+			h.rotation_degrees.x = 90.0 if s.mk[i] == 2 and d.eng != 3 else -90.0
 		elif s.coax and i % 2 == 1: h.rotation_degrees.x = 180.0
 		elif d.tilt > 0: h.rotation_degrees.x = -d.tilt
 		var rot := Node3D.new()
@@ -250,7 +252,7 @@ func _motors() -> void:
 		if d.eng <= 1:
 			var r: float = d.st_d * .00062
 			var mh: float = d.st_h * .0016 + r * .3
-			var base: float = maxf(d.arm * .0006, .002) if not s.plane else 0.0
+			var base: float = maxf(d.arm * .0006, .002) if not fwd else 0.0
 			var dark := L.mat("", Color(.05, .05, .055), .28, .9, 1)
 			L.add(h, L.cyl(r * .85, r * .9, mh * .18, 24), dark, Vector3(0, base + mh * .09, 0))
 			L.add(h, L.cyl(r * .78, r * .78, mh * .5, 24), L.mat("", Color(.72, .33, .12), .3, .95, 1), Vector3(0, base + mh * .4, 0)) # медь
@@ -303,8 +305,8 @@ func _motors() -> void:
 					q.scale = Vector3(1, 1, -1)
 					(q.material_override as Material)
 			L.add(bl, L.cyl(R * .075, R * .085, R * .07, 20), pm)
-			if s.plane:
-				L.add(bl, L.lathe([[-R * .3, .0008], [-R * .24, R * .045], [-R * .12, R * .09], [0, R * .11]]), accent, Vector3.ZERO, Vector3(90, 0, 0)).visible = s.plane
+			if fwd:
+				L.add(bl, L.lathe([[-R * .3, .0008], [-R * .24, R * .045], [-R * .12, R * .09], [0, R * .11]]), accent, Vector3.ZERO, Vector3(90, 0, 0))
 			blades.append(bl)
 			var dm := ShaderMaterial.new()
 			dm.shader = DISC
@@ -457,6 +459,105 @@ func _panel(p0: Vector3, c0: float, p1: Vector3, c1: float, up: Vector3, side: f
 	L.add(host, L.wing(p0, c0, p1, c1, .09, 0, 0, .66, up), m)
 	_flap(host, p0, c0, p1, c1, .09, 0, .66, up, side, accent, coef)
 
+## Своя схема: каждая деталь строится по своему описанию
+func _custom() -> void:
+	var cg: Vector3 = s.cg
+	var fm := _frame_mat()
+	var skin: Material = [paint, paint, paint, L.mat("carbon", Color(.62, .62, .66), .3, .15, 6)][int(d.skin)]
+	var blk := L.mat("", DARK, .5, .2, 1)
+	var t: float = maxf(d.arm * .001, .002)
+	var th: float = d.thick / 100.0
+	var cam: float = d.camber / 100.0
+	var ch: float = 1.0 - d.surf / 100.0
+	var wn := {}
+	for side: float in [-1.0, 1.0]:
+		var w := Node3D.new()
+		add_child(w)
+		wings[side] = w
+	var span := 0.0
+	for q in d.parts:
+		if q.t == "wing": span = maxf(span, C.wing_geo(q).area)
+	for q in d.parts:
+		match String(q.t):
+			"body":
+				var len: float = q.len * .01
+				var r: float = q.dia * .005
+				for p0: Vector3 in C.inst(q):
+					var p := p0 - cg
+					if int(q.shape) == 3:
+						L.add(self, L.bevel(r * 2, r * 2, len, r * .25), fm, p)
+						L.add(self, L.bevel(r * 1.5, r * .2, len * .8, r * .06), accent, p + Vector3(0, r, 0))
+						continue
+					var prof: Array = [[[0.0, .05], [.015, .3], [.05, .56], [.12, .82], [.25, 1.0], [.65, 1.0], [.88, .8], [1.0, .5]],
+						[[0.0, .08], [.01, .32], [.04, .6], [.1, .86], [.2, 1.0], [.42, 1.0], [.55, .86], [.7, .55], [.85, .4], [1.0, .3]],
+						[[0.0, .85], [.02, 1.0], [.98, 1.0], [1.0, .85]]][int(q.shape)]
+					var pts := []
+					for k in prof: pts.append([(k[0] - .5) * len, r * k[1]])
+					L.add(self, L.lathe(pts, 28), paint, p)
+					L.add(self, L.cyl(r * 1.012, r * 1.012, len * .02, 28), accent, p + Vector3(0, 0, -len * .22), Vector3(90, 0, 0))
+			"beam":
+				var ax := int(q.axis)
+				for p: Vector3 in C.inst(q):
+					L.add(self, L.cyl(q.dia * .005, q.dia * .005, q.len * .01, 14), fm, p - cg, [Vector3(90, 0, 0), Vector3(0, 0, 90), Vector3.ZERO][ax])
+			"wing":
+				var g := C.wing_geo(q)
+				var dih := deg_to_rad(q.dihed)
+				var ct: float = g.cr * q.taper
+				var role := int(q.role)
+				var tk := th if role != 1 else .09
+				var cb := cam if role != 1 else 0.0
+				var is_main: bool = g.area >= span
+				var z: float = g.root.z + d.surf * 0.0 - cg.z
+				for side: float in [-1.0, 1.0]:
+					var host: Node3D = wings[side] if is_main else self
+					var a: Vector3 = g.root - cg + Vector3(side * q.x * .01, 0, 0)
+					var b: Vector3 = a + Vector3(side * g.semi * cos(dih), g.semi * sin(dih), g.semi * tan(deg_to_rad(q.sweep)))
+					var up := Vector3(-side * sin(dih), cos(dih), 0)
+					var from := .3 if role == 0 else .06
+					if role == 3:
+						L.add(host, L.wing(a, g.cr, b, ct, tk, cb, 0, 1, up), skin)
+					else:
+						var m1 := a.lerp(b, from)
+						var c1 := lerpf(g.cr, ct, from)
+						var m2 := a.lerp(b, .96)
+						var c2 := lerpf(g.cr, ct, .96)
+						var sg := signf(z + g.cr * .25 + g.semi * .5 * tan(deg_to_rad(q.sweep)) + .0001)
+						L.add(host, L.wing(a, g.cr, m1, c1, tk, cb, 0, 1, up), skin)
+						L.add(host, L.wing(m1, c1, m2, c2, tk, cb, 0, ch, up), skin)
+						L.add(host, L.wing(m2, c2, b, ct, tk, cb, 0, 1, up), accent)
+						_flap(host, m1, c1, m2, c2, tk, cb, ch, up, side, accent, [side if role != 1 else 0.0, sg if role != 0 else 0.0, -side * signf(dih) * sg if role == 1 and absf(q.dihed) > 20 else 0.0])
+					if is_main: _led(host, b + Vector3(side * .004, 0, 0), clampf(g.cr * .025, .004, .02), side < 0)
+			"fin":
+				var h: float = q.h * .01
+				var c: float = q.chord * .01
+				for p0: Vector3 in C.inst(q):
+					var a := p0 - cg + Vector3(0, 0, -c * .25)
+					_panel(a, c, a + Vector3(0, h, h * tan(deg_to_rad(q.sweep))), c * q.taper, Vector3.RIGHT, 1.0, [0.0, 0.0, -signf(a.z)], skin)
+	for a in s.arms: _rod(a[0], a[1], t * (.9 if t > .009 else 1.2), fm)
+	for a in s.struts: _rod(a[0], a[1], a[2], blk)
+	# батарея
+	var vol := pow(s.parts["Батарея"] / 2100.0 / 1.9, 1.0 / 3.0)
+	var bat := L.add(self, L.bevel(vol, vol * .95, vol * 2.0, vol * .09), L.mat("", Color(.05, .05, .06), .45, .1, 1), s.pbat - cg)
+	L.add(bat, L.bevel(vol * 1.01, vol * .7, vol * 1.2, .0004), accent)
+	# шасси
+	if s.cls != "plane" and d.gear == 1:
+		var b: float = s.body
+		for x: float in [-1, 1]:
+			for z: float in [-.6, .6]: _rod(Vector3(x * b * .3, 0, z * b), Vector3(x * b * .75, -s.leg + .006, z * b), clampf(b * .022, .002, .008), fm)
+			_rod(Vector3(x * b * .75, -s.leg + .006, -b), Vector3(x * b * .75, -s.leg + .006, b), clampf(b * .03, .003, .01), blk)
+	var r: float = clampf(s.front_r, .02, .2)
+	_camera_node(s.front - cg + Vector3(0, -r * .55, r * .9), r * .7)
+	cam_pos = s.front - cg + Vector3(0, r * .1, -.04)
+	_payload(s.pload - cg)
+
+func _rod(a: Vector3, b: Vector3, r: float, m: Material) -> void:
+	var l := a.distance_to(b)
+	if l < .002: return
+	var n := L.add(self, L.cyl(r, r, l, 10), m, (a + b) * .5)
+	var y := (b - a) / l
+	n.basis = Basis(Quaternion(Vector3.UP, y)) if absf(y.y) < .999 else Basis.IDENTITY
+	arms.append(n)
+
 ## Анимация по состоянию физики
 func animate(dt: float, w: PackedFloat64Array, alive: Array, ail: float, ele: float, rud: float, time: float) -> void:
 	for i in rotors.size():
@@ -471,7 +572,7 @@ func animate(dt: float, w: PackedFloat64Array, alive: Array, ail: float, ele: fl
 		else:
 			rotors[i].rotation.y += 30.0 * dt
 			nozzles[i].emission_energy_multiplier = om * 5.0
-	var df: float = deg_to_rad(d.defl) if s.plane else 0.0
+	var df: float = deg_to_rad(d.defl) if not hinges.is_empty() else 0.0
 	for h in hinges:
 		if is_instance_valid(h[0]): h[0].rotation.x = -clampf(h[1][0] * ail + h[1][1] * ele + h[1][2] * rud, -1.3, 1.3) * df
 	if d.led == 2:

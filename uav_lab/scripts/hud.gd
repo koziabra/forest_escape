@@ -34,6 +34,13 @@ func _layout() -> void:
 		btn["go"] = [Rect2(w * .5 - 110, h - 130, 220, 72), "СТАРТ"]
 	elif fl.ammo > 0 and not fl.over:
 		btn["fire"] = [Rect2(w - 330, h - 118, 104, 84), "СБРОС" if fl.d.deliv == 1 else "ПОДРЫВ"]
+	if dr.s.cls == "vtol" and dr.flying and not fl.over:
+		btn["vtol"] = [Rect2(260, h - 118, 120, 84), "САМОЛЁТ" if dr.trans == 0 else "КОПТЕР"]
+	if fl.demo and fl.demo.show:
+		btn.erase("again")
+		btn.erase("menu")
+		btn["quit"] = [Rect2(16, 14, 190, 44), "Завершить"]
+		return
 	if fl.over:
 		btn["again2"] = [Rect2(w * .5 - 230, h - 150, 220, 64), "Ещё раз"]
 		btn["menu2"] = [Rect2(w * .5 + 10, h - 150, 220, 64), "В ангар"]
@@ -106,7 +113,7 @@ func _draw() -> void:
 		var sz := 17 if r.size.x < 150 else 24
 		_txt(r.position + Vector2(0, r.size.y * .5 + sz * .36), t, sz, INK, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	if fl.over:
-		_report(cx)
+		if fl.demo == null or not fl.demo.show: _report(cx)
 		return
 	if fl.boom: 
 		_logs(w)
@@ -137,7 +144,7 @@ func _draw() -> void:
 	# верхняя строка
 	var hd := fposmod(rad_to_deg(atan2(b.z.x * -1.0, b.z.z)), 360)
 	var home: Vector3 = dr.global_position - dr.home
-	_txt(Vector2(cx.x - 200, 34), "%s   курс %d°   до старта %d м" % [["АКРО", "СТАБ", "GPS"][dr.mode], hd, Vector2(home.x, home.z).length()], 17, INK, HORIZONTAL_ALIGNMENT_CENTER, 400)
+	_txt(Vector2(cx.x - 200, 34), "%s%s   курс %d°   до старта %d м" % [["АКРО", "СТАБ", "GPS"][dr.mode], "" if dr.s.cls != "vtol" else ["/КОПТЕР", "/РАЗГОН", "/КРЫЛО"][dr.trans], hd, Vector2(home.x, home.z).length()], 17, INK, HORIZONTAL_ALIGNMENT_CENTER, 400)
 	_txt(Vector2(cx.x - 200, 56), "земля %d км/ч   ветер %.1f м/с   %.1f g" % [gs * 3.6, dr.wind.length(), dr.gload], 14, Color(1, 1, 1, .8), HORIZONTAL_ALIGNMENT_CENTER, 400)
 	# левая колонка: силовая установка
 	var y := 96.0
@@ -149,7 +156,7 @@ func _draw() -> void:
 		rows = [["Батарея", "%d %%  %.1f В" % [maxf(dr.soc, 0) * 100, dr.vbat], cv < 3.4 or dr.soc < .15], ["Ток", "%d А" % dr.ibat, dr.ibat > dr.s.imax_b], ["Моторы", "%d °C" % tm, tm > dr.d.tmax * .85]]
 	else:
 		rows = [["Топливо", "%.2f кг" % maxf(dr.fuel, 0), dr.fuel < dr.s.fuel0 * .15]]
-	if dr.s.prop: rows.append(["Обороты", "%d" % (dr.w[0] * 60 / TAU), false])
+	if dr.s.prop: rows.append(["Обороты", "%d" % (Array(dr.w).max() * 60 / TAU), false])
 	else: rows.append(["Тяга", "%d Н" % dr.thrust[0], false])
 	rows.append(["Видео", "%d %%" % (fl.link * 100), fl.link < .4])
 	for r in rows:
@@ -175,10 +182,44 @@ func _draw() -> void:
 
 func _logs(w: float) -> void:
 	var y := 100.0
-	_txt(Vector2(w - 330, y), "Цели: %d из %d" % [fl.world.killed, fl.world.total], 17, INK, HORIZONTAL_ALIGNMENT_RIGHT, 314)
+	if fl.demo: y = _program(w, y)
+	else: _txt(Vector2(w - 330, y), "Цели: %d из %d" % [fl.world.killed, fl.world.total], 17, INK, HORIZONTAL_ALIGNMENT_RIGHT, 314)
 	for l in log_lines:
 		y += 24
 		_txt(Vector2(w - 430, y), l[0], 15, Color(1, .88, .6, minf(l[1], 1)), HORIZONTAL_ALIGNMENT_RIGHT, 414)
+
+## Программа показа: задание, время, интерес инвесторов и метка на цель
+func _program(w: float, y: float) -> float:
+	var m: Node3D = fl.demo
+	_txt(Vector2(w - 430, y), m.progress(), 20, Color(1, .8, .45), HORIZONTAL_ALIGNMENT_RIGHT, 414)
+	y += 24
+	_txt(Vector2(w - 430, y), "%d из %d   осталось %d с" % [m.cur, m.tasks.size(), m.left], 16, HOT if m.left < 20 else INK, HORIZONTAL_ALIGNMENT_RIGHT, 414)
+	if m.show:
+		y += 12
+		var r := Rect2(w - 196, y, 180, 9)
+		draw_rect(r, Color(0, 0, 0, .45))
+		draw_rect(Rect2(r.position, Vector2(r.size.x * m.mood / 100.0, 9)), Color(1, .4, .2).lerp(Color(.4, .9, .5), clampf((m.mood - 30) / 40.0, 0, 1)))
+		_txt(Vector2(w - 430, y + 10), "интерес", 14, Color(1, 1, 1, .7), HORIZONTAL_ALIGNMENT_RIGHT, 226)
+		y += 10
+	var tg = m.target()
+	if tg != null and dr.flying:
+		var c: Camera3D = fl.cam
+		var k := size / get_viewport_rect().size
+		var q := c.unproject_position(tg) * k
+		var back := c.is_position_behind(tg)
+		var mid := size * .5
+		if back: q = mid - (q - mid).normalized() * 2000.0
+		var lim := Rect2(Vector2(250, 120), size - Vector2(500, 300))
+		var inside := lim.has_point(q) and not back
+		if not inside:
+			var dv := q - mid
+			var s := minf(lim.size.x * .5 / maxf(absf(dv.x), 1), lim.size.y * .5 / maxf(absf(dv.y), 1))
+			q = mid + dv * minf(s, 1.0)
+			var n := dv.normalized()
+			draw_colored_polygon([q + n * 20, q + n.orthogonal() * 11, q - n.orthogonal() * 11], Color(1, .55, .15))
+		else: draw_arc(q, 15, 0, TAU, 28, Color(1, .55, .15), 2.5, true)
+		_txt(q + Vector2(-60, 38), "%d м" % dr.global_position.distance_to(tg), 16, Color(1, .8, .45), HORIZONTAL_ALIGNMENT_CENTER, 120)
+	return y
 
 func _report(cx: Vector2) -> void:
 	var r := Rect2(cx.x - 290, 90, 580, 330)

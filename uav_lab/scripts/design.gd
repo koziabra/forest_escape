@@ -2,6 +2,7 @@ extends RefCounted
 ## Инженерный расчёт: из настроек получает массы, моменты инерции, тягу, аэродинамику и прогноз лётных данных.
 
 const P := preload("res://scripts/parts.gd")
+const C := preload("res://scripts/custom.gd")
 const FRAME_DENS := [1050.0, 1140.0, 1850.0, 2700.0, 1600.0, 4430.0, 650.0]
 const FRAME_STR := [0.5, 0.7, 1.1, 1.3, 1.7, 2.6, 0.55]
 const SKIN_MASS := [1.1, 1.3, 2.3, 1.8]      # кг/м² крыла
@@ -36,7 +37,9 @@ static func compute(src: Dictionary) -> Dictionary:
 	s.eng = eng
 	s.rho = air_density(d.alt0, d.temp)
 	var g: float = d.grav
+	var custom := lay == "custom"
 	var n: int = int(d.eng_n) if plane else int(P.MOTORS[int(d.frame)])
+	if custom: n = C.motors(d.parts)
 	var coax := lay in ["x8", "y6"]
 	s.coax = coax
 	s.n = n
@@ -110,7 +113,12 @@ static func compute(src: Dictionary) -> Dictionary:
 	var spin: Array[float] = []
 	var I := Vector3.ZERO
 	var dens: float = FRAME_DENS[int(d.mat)]
-	if not plane:
+	if custom:
+		frame_m = C.build(d, s, warn, mpos, spin, {"dens": dens, "strength": FRAME_STR[int(d.mat)], "skin": SKIN_MASS[int(d.skin)], "sig": SKIN_SIG[int(d.skin)],
+			"motor": mmass + pmass + duct_m, "bat": bat, "fuel": fuel, "elec": elec + 0.02, "wh": whm})
+		plane = s.plane
+		I = s.inertia
+	elif not plane:
 		var R: float = d.size * 0.0005
 		var t: float = d.arm * 0.001
 		var na := n / 2 if coax else n      # число лучей
@@ -169,7 +177,7 @@ static func compute(src: Dictionary) -> Dictionary:
 	for k in s.parts:
 		mass += s.parts[k]
 	s.mass = mass
-	if plane:
+	if plane and not custom:
 		var L: float = d.fus_len
 		var semi: float = d.span * 0.5
 		var mw: float = s.wing_m
@@ -181,20 +189,55 @@ static func compute(src: Dictionary) -> Dictionary:
 				I += Vector3(0, p.x * p.x, p.x * p.x) * mmass
 		s.extent = Vector3(semi, d.fus_d * 0.0005, L * 0.5)
 	s.inertia = I
+	if not custom: # общие для всех схем списки: какие моторы держат, какие толкают
+		var all: Array[int] = []
+		var none: Array[int] = []
+		for i in n: all.append(i)
+		s.cls = "plane" if plane else "copter"
+		s.lift = none if plane else all
+		s.push = all if plane else none
+		s.mk = []
+		s.wash = []
+		for i in n:
+			s.mk.append((2 if int(d.eng_pos) in [1, 3] else 1) if plane else 0)
+			s.wash.append(0.82 if coax and i % 2 == 1 else 1.0)
+		s.slip = plane and int(d.eng_pos) in [0, 2]
+		s.span = d.span if plane else 0.0
+		s.sm = d.cg
+		s.damp_r = s.extent.x
+		s.leg = s.body * (0.76 if d.gear == 1 else 0.4)
+		if not plane: s.el = []
+	s.servo = -1      # мотор с поворотным приводом: нужен, когда подъёмных моторов три
+	if s.lift.size() == 3:
+		s.servo = s.lift[0]
+		for i in s.lift:
+			if mpos[i].z > mpos[s.servo].z: s.servo = i
+	s.mix = C.mixer(s, s.prop and s.servo < 0) if not s.lift.is_empty() else []
 	# ---- статическая тяга с просадкой батареи
 	s.vfull = ocv(s.chem, s.soc0) * s.cells
 	var full := static_point(s, 1.0)
 	s.fmax = full.f
 	s.imot = full.i
-	s.neff = n * (0.91 if coax else 1.0)   # нижние винты работают в потоке верхних
+	var share := 0.0      # самая нагруженная доля: важно, если центр масс не посередине
+	s.neff = 0.0          # нижние винты соосных пар работают в потоке верхних
+	for i in (s.push if plane else s.lift): s.neff += s.wash[i]
+	for q in s.mix: share = maxf(share, q[0])
 	s.twr = full.f * s.neff / (mass * g)
+	if custom and not plane:
+		s.twr = minf(s.twr, full.f / (maxf(share, 0.01) * mass * g))
+		for q in s.mix:
+			if q[0] < 0.02 and s.lift.size() >= 3:
+				warn.append("Центр масс не между моторами: перевернётся. Нажми «Отцентровать»")
+				break
+	var nact: int = s.push.size() if plane else s.lift.size()      # сколько моторов работает одновременно
+	if s.cls == "vtol": nact = maxi(nact, s.push.size())
 	s.rpm = full.w * 60.0 / TAU
 	s.mach = full.w * D * 0.5 / (331.3 * sqrt(1.0 + d.temp / 273.15)) if s.prop else 0.0
 	if eng <= 1:
 		if full.i > d.esc * 0.98:
 			warn.append("Регулятор ограничивает ток (%d А)" % int(d.esc))
-		if full.i * n > s.imax_b:
-			warn.append("Батарея перегружена: %d А при норме %d А" % [full.i * n, s.imax_b])
+		if full.i * nact > s.imax_b:
+			warn.append("Батарея перегружена: %d А при норме %d А" % [full.i * nact, s.imax_b])
 		var ploss: float = full.i * full.i * s.r
 		var teq: float = d.temp + ploss / s.cool
 		if teq > d.tmax:
@@ -209,8 +252,10 @@ static func compute(src: Dictionary) -> Dictionary:
 			warn.append("Не взлетит: тяги меньше веса")
 		elif s.twr < 1.5:
 			warn.append("Малый запас тяги, управление вялое")
-		var hp := thrust_power(s, mass * g / n)
-		s.time = _endurance(s, hp * n)
+		var nl: int = maxi(s.lift.size(), 1)
+		var hp := thrust_power(s, mass * g / nl)
+		s.time = _endurance(s, hp * nl)
+		s.time_hover = s.time
 		var tilt_f := sqrt(maxf(s.twr * s.twr - 1.0, 0.0)) * mass * g * 0.8
 		var vd := sqrt(tilt_f / (0.5 * s.rho * s.cd * (s.area.z + s.area.y * 0.35) + 0.004))
 		s.vtop = minf(vd, full.w / TAU * D * s.j0 * 0.72) if s.prop else vd
@@ -218,7 +263,8 @@ static func compute(src: Dictionary) -> Dictionary:
 			warn.append("ДВС на коптере медленно меняет тягу: летит нестабильно")
 		if s.eng == 3:
 			warn.append("Турбины не дают рыскания и реагируют с задержкой")
-	else:
+	if s.cls != "copter":
+		n = maxi(s.push.size(), 1)
 		var clm: float = 1.15 + d.camber * 0.06
 		s.v_stall = sqrt(2.0 * mass * g / (s.rho * s.sw * clm))
 		var ar: float = s.ar
@@ -247,7 +293,7 @@ static func compute(src: Dictionary) -> Dictionary:
 		s.time = _endurance(s, dr * s.vcruise / 0.62) if s.prop else fuel / (4.4e-5 * dr / 0.9)
 		if s.vtop < s.v_stall * 1.25:
 			warn.append("Не полетит: мало тяги для этой массы")
-		if d.cg < 3:
+		if d.cg < 3 and not custom:
 			warn.append("Центровка слишком задняя: будет сваливаться")
 		if s.glim < 3.5:
 			warn.append("Крыло слабое: сломается при %.1f g" % s.glim)
